@@ -86,6 +86,52 @@ class MochiAMOLED : public U8G2_NULL {
         U8G2::begin();
     }
 
+    
+// --- AI Avatar Rounded Glowing Mouth State ---
+static volatile int aiMouthLevel = 0;       // 0 = closed, 1..100 = open amplitude
+static volatile unsigned long lastTalkMs = 0;
+
+static void setAiMouthLevel(int lvl) {
+    aiMouthLevel = constrain(lvl, 0, 100);
+    lastTalkMs = millis();
+}
+
+static uint16_t dimRgb565(uint16_t c, uint8_t shift) {
+    uint16_t r = ((c >> 11) & 0x1F) >> shift;
+    uint16_t g = ((c >> 5)  & 0x3F) >> shift;
+    uint16_t b = (c & 0x1F) >> shift;
+    return (r << 11) | (g << 5) | b;
+}
+
+static void drawAiAvatarOverlay() {
+    if (aiMouthLevel <= 2 || (millis() - lastTalkMs > 450)) return;
+
+    // Clear lower mouth region on 448x368 screen while keeping animated eyes above
+    gfx->fillRect(100, 210, 248, 130, bgColor);
+
+    // Smooth rounded mouth dimensions scaled to speech volume (1..100)
+    int mouthW = 68 + (aiMouthLevel * 116) / 100;   // 68px to 184px wide
+    int mouthH = 14 + (aiMouthLevel * 76) / 100;    // 14px to 90px tall
+    int mx = (448 - mouthW) / 2;
+    int my = 275 - (mouthH / 2);
+    int rad = mouthH / 2;
+
+    // 1. Soft outer neon aura halo
+    uint16_t outerGlow = dimRgb565(mochiColor, 2);
+    uint16_t midGlow   = dimRgb565(mochiColor, 1);
+    gfx->fillRoundRect(mx - 8, my - 8, mouthW + 16, mouthH + 16, rad + 8, outerGlow);
+    gfx->fillRoundRect(mx - 4, my - 4, mouthW + 8,  mouthH + 8,  rad + 4, midGlow);
+
+    // 2. Bright core rounded glowing lip ring
+    gfx->fillRoundRect(mx, my, mouthW, mouthH, rad, mochiColor);
+
+    // 3. Dark inner mouth cavity when open
+    if (mouthH > 24 && mouthW > 32) {
+        int innerH = mouthH - 16;
+        gfx->fillRoundRect(mx + 8, my + 8, mouthW - 16, innerH, innerH / 2, bgColor);
+    }
+}
+
     void sendBuffer() {
         const int offsetY = 8;
         for (int y = 0; y < 64; y++) {
@@ -104,6 +150,7 @@ class MochiAMOLED : public U8G2_NULL {
                 gfx->draw16bitRGBBitmap(0, yPos + row, lineBuf, 448, 1);
             }
         }
+        drawAiAvatarOverlay();
     }
 };
 
@@ -127,6 +174,7 @@ class WaveshareAccelShim {
             cy = accData.y;
             cz = accData.z;
         }
+        drawAiAvatarOverlay();
     }
 };
 
