@@ -1,6 +1,4 @@
 #include "amoled_hal.h"
-MochiAMOLED u8g2;
-WaveshareAccelShim accel;
 #include <WiFiUdp.h>
 WiFiUDP avatarUdp;
 char udpPacket[64];
@@ -182,7 +180,6 @@ RTC_DATA_ATTR uint32_t mochiDeepSleepMagic = 0;
 // Asil tanim WiFi bildirim bolumunde duruyor.
 extern bool showingWifiNotification;
 
-MochiAMOLED u8g2;
 
 // ============================================================
 // BIN FORMAT
@@ -412,7 +409,6 @@ int recentSleepWakeHistoryCount = 0;
 // ============================================================
 // IVMEOLCER (MMA8452Q) STATE
 // ============================================================
-WaveshareAccelShim accel;
 bool accelReady = false;           // baslatma basarili mi
 
 // Tetikleyici reaction listeleri (config icinde saklanir)
