@@ -12,8 +12,9 @@ jobs:
       - uses: arduino/setup-arduino-cli@v2
       - name: Install ESP32 Core & Libraries
         run: |
+          ESP_URL=$(printf 'https://%s.%s.%s/%s/%s' espressif github io arduino-esp32 package_esp32_index.json)
           arduino-cli config init
-          arduino-cli config add board_manager.additional_urls https://github.io
+          arduino-cli config add board_manager.additional_urls "$ESP_URL"
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli lib install "GFX Library for Arduino" "SensorLib" "ArduinoJson" "U8g2"
