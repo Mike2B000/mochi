@@ -361,3 +361,5 @@ if (pomodoroRunning) pomodoroStartMs = now;
 }
 return 0;
 }
+
+MochiAMOLED u8g2;

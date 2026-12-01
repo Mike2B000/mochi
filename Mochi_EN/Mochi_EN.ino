@@ -5732,8 +5732,7 @@ void loop() {
     }
   }
   while (Serial.available()) {
-    String cmd = Serial.readStringUntil('
-');
+    String cmd = Serial.readStringUntil('\n');
     cmd.trim();
     if (cmd.startsWith("TALK:")) {
       setAiMouthLevel(cmd.substring(5).toInt());
