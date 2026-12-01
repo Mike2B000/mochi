@@ -363,3 +363,5 @@ return 0;
 }
 
 MochiAMOLED u8g2;
+
+WaveshareAccelShim accel;
