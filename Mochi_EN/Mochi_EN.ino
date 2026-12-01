@@ -1,3 +1,6 @@
+#include <WiFiUdp.h>
+WiFiUDP avatarUdp;
+char udpPacket[64];
 /*
  * MOCHI - Animasyonlu OLED yuzu
  * 
@@ -2330,6 +2333,20 @@ bool randomEventSoon(unsigned long now) {
   return remaining >= 0 && (unsigned long)remaining <= AUTO_RANDOM_PRIORITY_WINDOW_MS;
 }
 
+
+static unsigned long lastTsHeartbeatMs = 0;
+
+void switchAvatarEmotion(String faceName) {
+  faceName.trim();
+  if (faceName.length() == 0) return;
+  if (!faceName.endsWith(".bin")) faceName += ".bin";
+  if (validateFaceFile(faceName)) {
+    config.currentFace = faceName;
+    loadDefaultIdleFace(false);
+    u8g2.sendBuffer();
+  }
+}
+
 bool loadDefaultIdleFace(bool scheduleIdleEventNow) {
   unsigned long now = millis();
   bool returningFromIdleEvent = idleEventPlaying;
@@ -3812,8 +3829,34 @@ void startWiFiAP() {
 
   // handler'lar setup()'ta bir kez kayitli; burada sadece listener acilir.
   
+  
+  avatarUdp.begin(4210);
+  
+  server.on("/face", HTTP_GET, []() {
+    if (server.hasArg("f")) {
+      switchAvatarEmotion(server.arg("f"));
+    }
+    server.send(200, "text/plain", config.currentFace);
+  });
+  server.on("/tailscale", HTTP_GET, []() {
+    if (server.hasArg("ip")) {
+      uint16_t p = server.hasArg("port") ? server.arg("port").toInt() : 4210;
+      saveTailscaleConfig(server.arg("ip"), p);
+    }
+    String json = "{\"vps_ip\":\"" + tsVpsIp + "\",\"port\":" + String(tsVpsPort) + ",\"local_ip\":\"" + WiFi.localIP().toString() + "\"}";
+    server.send(200, "application/json", json);
+  });
+
+  server.on("/talk", HTTP_GET, []() {
+    if (server.hasArg("v")) {
+      setAiMouthLevel(server.arg("v").toInt());
+      u8g2.sendBuffer();
+    }
+    server.send(200, "text/plain", "OK");
+  });
+
   server.on("/color", HTTP_GET, []() {
-    if (server.hasArg("c")) {
+    if (server.hasArg("auto")) { autoReactiveTheme = true; mochiPrefs.begin("mochi_ui", false); mochiPrefs.putBool("auto", true); mochiPrefs.end(); } else if (server.hasArg("c")) {
       setMochiColorHex(server.arg("c"));
       u8g2.sendBuffer();
     }
@@ -5661,6 +5704,48 @@ void setup() {
 }
 
 void loop() {
+
+  
+  if (tsVpsIp.length() > 6 && WiFi.status() == WL_CONNECTED && (millis() - lastTsHeartbeatMs > 15000)) {
+    lastTsHeartbeatMs = millis();
+    avatarUdp.beginPacket(tsVpsIp.c_str(), tsVpsPort);
+    avatarUdp.printf("MOCHI_HELLO:%s:%s", WiFi.localIP().toString().c_str(), config.currentFace.c_str());
+    avatarUdp.endPacket();
+  }
+
+  int pktSize = avatarUdp.parsePacket();
+  if (pktSize > 0) {
+    int len = avatarUdp.read(udpPacket, sizeof(udpPacket) - 1);
+    if (len > 0) {
+      udpPacket[len] = ' ';
+      String ucmd = String(udpPacket);
+      ucmd.trim();
+      if (ucmd.startsWith("TALK:")) {
+        setAiMouthLevel(ucmd.substring(5).toInt());
+        u8g2.sendBuffer();
+      } else if (ucmd.startsWith("COLOR:")) {
+        setMochiColorHex(ucmd.substring(6));
+        u8g2.sendBuffer();
+      } else if (ucmd.startsWith("FACE:")) {
+        switchAvatarEmotion(ucmd.substring(5));
+      }
+    }
+  }
+  while (Serial.available()) {
+    String cmd = Serial.readStringUntil('
+');
+    cmd.trim();
+    if (cmd.startsWith("TALK:")) {
+      setAiMouthLevel(cmd.substring(5).toInt());
+      u8g2.sendBuffer();
+    } else if (cmd.startsWith("COLOR:")) {
+      setMochiColorHex(cmd.substring(6));
+      u8g2.sendBuffer();
+    } else if (cmd.startsWith("FACE:")) {
+      switchAvatarEmotion(cmd.substring(5));
+    }
+  }
+
   // Uyku modundayken aktif loop calismasin: ADC/pil olcumu, animasyon, WiFi,
   // server, event ve bildirim yok. Sadece TTP223 dokunma pini ESP32 light sleep'ten uyandirir.
   if(systemSleeping) {
