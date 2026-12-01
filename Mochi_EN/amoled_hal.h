@@ -5,7 +5,8 @@
 #include <Arduino_GFX_Library.h>
 #include <SensorQMI8658.hpp>
 #include <Preferences.h>
-#include <driver/i2s.h>
+#include <ESP_I2S.h>
+static I2SClass audioI2s;
 #include <SD_MMC.h>
 #include <time.h>
 
@@ -203,27 +204,8 @@ static void initAudioHardware() {
     writeEs(0x14, 0x1A); // Mic PGA gain
     writeEs(0x32, 0xBF); // Speaker DAC volume
 
-    i2s_config_t i2s_cfg = {
-        .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_RX),
-        .sample_rate = 16000,
-        .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
-        .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
-        .communication_format = I2S_COMM_FORMAT_STAND_I2S,
-        .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
-        .dma_buf_count = 6,
-        .dma_buf_len = 256,
-        .use_apll = true,
-        .tx_desc_auto_clear = true
-    };
-    i2s_pin_config_t pin_cfg = {
-        .mck_io_num = I2S_MCLK,
-        .bck_io_num = I2S_BCLK,
-        .ws_io_num = I2S_LRCK,
-        .data_out_num = I2S_DOUT,
-        .data_in_num = I2S_DIN
-    };
-    i2s_driver_install(I2S_NUM_0, &i2s_cfg, 0, NULL);
-    i2s_set_pin(I2S_NUM_0, &pin_cfg);
+    audioI2s.setPins(I2S_BCLK, I2S_LRCK, I2S_DOUT, I2S_DIN, I2S_MCLK);
+    audioI2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
 // --- Auto-Reactive Color Updater ---
