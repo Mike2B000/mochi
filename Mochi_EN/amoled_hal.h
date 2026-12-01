@@ -4,131 +4,141 @@
 #include <U8g2lib.h>
 #include <Arduino_GFX_Library.h>
 #include <SensorQMI8658.hpp>
+#include <Preferences.h>
 
-// --- Waveshare ESP32-S3-Touch-AMOLED-1.8 Pinout ---
-#define WS_LCD_CS    12
-#define WS_LCD_SCK   11
-#define WS_LCD_D0    4
-#define WS_LCD_D1    5
-#define WS_LCD_D2    6
-#define WS_LCD_D3    7
-#define WS_LCD_RST   -1
+#define LCD_CS    12
+#define LCD_SCK   11
+#define LCD_D0    4
+#define LCD_D1    5
+#define LCD_D2    6
+#define LCD_D3    7
+#define LCD_RST   -1
 
-#define WS_I2C_SDA   15
-#define WS_I2C_SCL   14
-#define WS_TP_INT    21
-#define WS_FT3168_ADDR 0x38
+#define I2C_SDA   15
+#define I2C_SCL   14
+#define TP_INT    21
+#define FT3168_ADDR 0x38
 
-// --- SH8601 QSPI Display (368x448 native -> rotated to 448x368) ---
-static Arduino_DataBus *ws_bus = new Arduino_ESP32QSPI(
-    WS_LCD_CS, WS_LCD_SCK, WS_LCD_D0, WS_LCD_D1, WS_LCD_D2, WS_LCD_D3
-);
-static Arduino_GFX *ws_gfx = new Arduino_SH8601(
-    ws_bus, WS_LCD_RST, 0 /* rotation */, false /* IPS */, 368, 448
-);
+#define PIN_TOUCH 21
+#define PIN_BAT   4
 
-// --- Colors (RGB565) ---
-static uint16_t ws_mochiColor = 0x07FF; // Neon Cyan
-static uint16_t ws_bgColor    = 0x0000; // Pure OLED Black
+static Arduino_DataBus *amoled_bus = new Arduino_ESP32QSPI(LCD_CS, LCD_SCK, LCD_D0, LCD_D1, LCD_D2, LCD_D3);
+static Arduino_GFX *gfx = new Arduino_SH8601(amoled_bus, LCD_RST, 0, false, 368, 448);
 
-// --- Virtual U8g2 Buffer -> Scaled AMOLED Blitter ---
-class MochiAMOLED : public U8G2_NULL {
-public:
-    MochiAMOLED() : U8G2_NULL(U8G2_R0) {}
+static SensorQMI8658 qmi;
+static IMUdata accData;
 
-    bool begin() {
-        U8G2_NULL::begin();
-        ws_gfx->begin();
-        ws_gfx->setRotation(1); // 448 x 368 landscape
-        ws_gfx->fillScreen(ws_bgColor);
-        return true;
+static Preferences mochiPrefs;
+static uint16_t mochiColor = 0x07FF;
+static String mochiHexColor = "#00ffff";
+static const uint16_t bgColor = 0x0000;
+
+static uint16_t lineBuf[448];
+
+static uint16_t hexToRgb565(String hex) {
+    if (hex.startsWith("#")) hex.remove(0, 1);
+    if (hex.length() != 6) return 0x07FF;
+    uint32_t rgb = strtoul(hex.c_str(), nullptr, 16);
+    uint8_t r = (rgb >> 16) & 0xFF;
+    uint8_t g = (rgb >> 8) & 0xFF;
+    uint8_t b = rgb & 0xFF;
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+
+static void setMochiColorHex(String hex) {
+    if (!hex.startsWith("#")) hex = "#" + hex;
+    mochiHexColor = hex;
+    mochiColor = hexToRgb565(hex);
+    mochiPrefs.begin("mochi_ui", false);
+    mochiPrefs.putString("color", mochiHexColor);
+    mochiPrefs.end();
+}
+
+static void loadMochiColor() {
+    mochiPrefs.begin("mochi_ui", true);
+    mochiHexColor = mochiPrefs.getString("color", "#00ffff");
+    mochiPrefs.end();
+    mochiColor = hexToRgb565(mochiHexColor);
+}
+
+class AmoledU8g2Shim : public U8G2_NULL {
+  private:
+    uint8_t tileBuf[1024];
+  public:
+    AmoledU8g2Shim() : U8G2_NULL(U8G2_R0) {
+        u8g2_Setup_null(&u8g2, U8G2_R0, u8x8_byte_empty, u8x8_dummy_cb);
+        u8g2.tile_buf_ptr = tileBuf;
+        u8g2.tile_buf_height = 8;
+        u8g2.width = 128;
+        u8g2.height = 64;
     }
 
-    void setBusClock(uint32_t clock_speed) {
-        // Handled by Arduino_ESP32QSPI
+    void begin() {
+        loadMochiColor();
+        Wire.begin(I2C_SDA, I2C_SCL);
+        gfx->begin();
+        gfx->setRotation(1);
+        gfx->fillScreen(bgColor);
+        pinMode(TP_INT, INPUT_PULLUP);
+        U8G2::begin();
     }
 
     void sendBuffer() {
-        const uint8_t *buf = getBufferPtr();
-        if (!buf) return;
-
-        const int scale = 3; // 128*3 = 384w, 64*3 = 192h
-        const int offsetX = (448 - (128 * scale)) / 2; // 32px
-        const int offsetY = (368 - (64 * scale)) / 2;  // 88px
-
-        ws_gfx->startWrite();
+        const int offsetY = 8;
+        gfx->startWrite();
         for (int y = 0; y < 64; y++) {
-            int tileRow = y >> 3;
-            int bitMask = 1 << (y & 7);
+            uint8_t page = y >> 3;
+            uint8_t bitMask = 1 << (y & 7);
+            int dstX = 0;
             for (int x = 0; x < 128; x++) {
-                // U8g2_NULL uses standard U8g2 vertical-byte tile memory layout
-                uint8_t byteVal = buf[(tileRow * 128) + x];
-                uint16_t color = (byteVal & bitMask) ? ws_mochiColor : ws_bgColor;
-                ws_gfx->writeFillRect(offsetX + (x * scale), offsetY + (y * scale), scale, scale, color);
+                bool on = (tileBuf[(page * 128) + x] & bitMask) != 0;
+                uint16_t c = on ? mochiColor : bgColor;
+                int w = (x & 1) ? 4 : 3;
+                for (int i = 0; i < w; i++) lineBuf[dstX++] = c;
+            }
+            int h = (y & 1) ? 6 : 5;
+            int yPos = offsetY + (y * 5) + (y >> 1);
+            for (int row = 0; row < h; row++) {
+                gfx->writeAddrWindow(0, yPos + row, 448, 1);
+                gfx->writePixels(lineBuf, 448);
             }
         }
-        ws_gfx->endWrite();
+        gfx->endWrite();
     }
 };
 
-// --- QMI8658 Shim matching SparkFun MMA8452Q API ---
-#ifndef SCALE_2G
-#define SCALE_2G 2
-#endif
-#ifndef ODR_50
-#define ODR_50 50
-#endif
+static AmoledU8g2Shim u8g2;
 
-class WaveshareAccelShim {
-public:
-    float cx = 0.0f;
-    float cy = 0.0f;
-    float cz = 1.0f;
-    SensorQMI8658 qmi;
-    IMUdata accData;
-    bool initialized = false;
-
-    bool begin(TwoWire &wirePort = Wire, uint8_t addr = 0x1C) {
-        wirePort.begin(WS_I2C_SDA, WS_I2C_SCL);
-        if (qmi.begin(wirePort, QMI8658_L_SLAVE_ADDRESS, WS_I2C_SDA, WS_I2C_SCL) ||
-            qmi.begin(wirePort, QMI8658_H_SLAVE_ADDRESS, WS_I2C_SDA, WS_I2C_SCL)) {
-            qmi.configAccelerometer(
-                SensorQMI8658::ACC_RANGE_4G,
-                SensorQMI8658::ACC_ODR_125Hz,
-                SensorQMI8658::LPF_MODE_0
-            );
-            qmi.enableAccelerometer();
-            initialized = true;
-            return true;
+class AmoledAccelShim {
+  public:
+    float cx = 0.0f, cy = 0.0f, cz = 1.0f;
+    bool begin(TwoWire &wirePort = Wire, uint8_t addr = 0x6B) {
+        if (!qmi.begin(wirePort, QMI8658_L_SLAVE_ADDRESS, I2C_SDA, I2C_SCL)) {
+            return qmi.begin(wirePort, QMI8658_H_SLAVE_ADDRESS, I2C_SDA, I2C_SCL);
         }
-        return false;
+        qmi.configAccelerometer(SensorQMI8658::ACC_RANGE_4G, SensorQMI8658::ACC_ODR_125Hz, SensorQMI8658::LPF_MODE_0);
+        qmi.enableAccelerometer();
+        return true;
     }
-
-    void setScale(int s) {}
-    void setDataRate(int r) {}
-
+    bool available() { return qmi.getDataReady(); }
     void read() {
-        if (!initialized) return;
-        if (qmi.getDataReady()) {
-            if (qmi.getAccelerometer(accData.x, accData.y, accData.z)) {
-                cx = accData.x;
-                cy = accData.y;
-                cz = accData.z;
-            }
+        if (qmi.getAccelerometer(accData.x, accData.y, accData.z)) {
+            cx = accData.x;
+            cy = accData.y;
+            cz = accData.z;
         }
     }
 };
 
-// --- FT3168 Touch Shim (Returns 4095 when touched, 0 when released) ---
-inline int wsReadTouchAnalog() {
-    Wire.beginTransmission(WS_FT3168_ADDR);
-    Wire.write(0x02); // TD_STATUS register
-    if (Wire.endTransmission(false) != 0) return 0;
+static AmoledAccelShim accel;
 
-    Wire.requestFrom(WS_FT3168_ADDR, 1);
-    if (Wire.available()) {
-        uint8_t touches = Wire.read() & 0x0F;
-        return (touches > 0) ? 4095 : 0;
+static inline int readAmoledTouchAdc() {
+    Wire.beginTransmission(FT3168_ADDR);
+    Wire.write(0x02);
+    if (Wire.endTransmission(false) != 0) return 0;
+    Wire.requestFrom(FT3168_ADDR, 1);
+    if (Wire.available() && ((Wire.read() & 0x0F) > 0)) {
+        return 4095;
     }
     return 0;
 }

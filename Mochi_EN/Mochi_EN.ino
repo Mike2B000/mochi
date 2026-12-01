@@ -3811,6 +3811,15 @@ void startWiFiAP() {
   delay(80);
 
   // handler'lar setup()'ta bir kez kayitli; burada sadece listener acilir.
+  
+  server.on("/color", HTTP_GET, []() {
+    if (server.hasArg("c")) {
+      setMochiColorHex(server.arg("c"));
+      u8g2.sendBuffer();
+    }
+    server.send(200, "text/plain", mochiHexColor);
+  });
+
   server.begin();
 
   wifiActive = true;
