@@ -1,4 +1,6 @@
 #include "amoled_hal.h"
+MochiAMOLED u8g2;
+WaveshareAccelShim accel;
 #include <WiFiUdp.h>
 WiFiUDP avatarUdp;
 char udpPacket[64];
