@@ -362,6 +362,6 @@ if (pomodoroRunning) pomodoroStartMs = now;
 return 0;
 }
 
-MochiAMOLED u8g2;
+extern MochiAMOLED u8g2;
 
-WaveshareAccelShim accel;
+extern WaveshareAccelShim accel;
