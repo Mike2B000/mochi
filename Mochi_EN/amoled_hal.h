@@ -36,7 +36,7 @@ static uint16_t mochiColor = 0x07FF;
 static String mochiHexColor = "#00ffff";
 static const uint16_t bgColor = 0x0000;
 
-static uint16_t lineBuf;
+static uint16_t lineBuf[448];
 
 // --- AI Avatar Rounded Glowing Mouth State ---
 static volatile int aiMouthLevel = 0;
@@ -105,7 +105,7 @@ static void loadMochiColor() {
 
 class MochiAMOLED : public U8G2_NULL {
   private:
-    uint8_t tileBuf;
+    uint8_t tileBuf[1024];
   public:
     MochiAMOLED() : U8G2_NULL(U8G2_R0) {
         u8g2_Setup_null(&u8g2, U8G2_R0, u8x8_byte_empty, u8x8_dummy_cb);
