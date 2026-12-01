@@ -2342,6 +2342,7 @@ void switchAvatarEmotion(String faceName) {
   if (validateFaceFile(faceName)) {
     config.currentFace = faceName;
     loadDefaultIdleFace(false);
+    playMochiChirp(740, 1100, 40);
     u8g2.sendBuffer();
   }
 }
@@ -3852,6 +3853,51 @@ void startWiFiAP() {
       u8g2.sendBuffer();
     }
     server.send(200, "text/plain", "OK");
+  });
+
+  
+  
+  server.on("/chirp", HTTP_GET, []() {
+    playMochiChirp(920, 1480, 60);
+    setAiMouthLevel(85);
+    u8g2.sendBuffer();
+    server.send(200, "text/plain", "OK");
+  });
+  server.on("/mute", HTTP_GET, []() {
+    soundMuted = !soundMuted;
+    server.send(200, "text/plain", soundMuted ? "MUTED" : "UNMUTED");
+  });
+
+  server.on("/bgcolor", HTTP_GET, []() {
+    if (server.hasArg("c")) {
+      setMochiBgHex(server.arg("c"));
+      u8g2.sendBuffer();
+    }
+    server.send(200, "text/plain", mochiBgHex);
+  });
+  server.on("/wallpaper", HTTP_POST, []() {
+    mochiPrefs.begin("mochi_ui", false);
+    mochiPrefs.putBool("wp_on", true);
+    mochiPrefs.end();
+    loadWallpaperFromFile();
+    u8g2.sendBuffer();
+    server.send(200, "text/plain", wallpaperActive ? "OK" : "ERR");
+  }, []() {
+    HTTPUpload &up = server.upload();
+    static File wpFile;
+    if (up.status == UPLOAD_FILE_START) {
+      if (sdCardReady) {
+        if (SD_MMC.exists("/bg.rgb565")) SD_MMC.remove("/bg.rgb565");
+        wpFile = SD_MMC.open("/bg.rgb565", FILE_WRITE);
+      } else {
+        if (LittleFS.exists("/bg.rgb565")) LittleFS.remove("/bg.rgb565");
+        wpFile = LittleFS.open("/bg.rgb565", FILE_WRITE);
+      }
+    } else if (up.status == UPLOAD_FILE_WRITE && wpFile) {
+      wpFile.write(up.buf, up.currentSize);
+    } else if (up.status == UPLOAD_FILE_END && wpFile) {
+      wpFile.close();
+    }
   });
 
   server.on("/color", HTTP_GET, []() {
@@ -5725,6 +5771,9 @@ void loop() {
       } else if (ucmd.startsWith("COLOR:")) {
         setMochiColorHex(ucmd.substring(6));
         u8g2.sendBuffer();
+      } else if (ucmd.startsWith("BG:")) {
+        setMochiBgHex(ucmd.substring(3));
+        u8g2.sendBuffer();
       } else if (ucmd.startsWith("FACE:")) {
         switchAvatarEmotion(ucmd.substring(5));
       }
@@ -5738,6 +5787,9 @@ void loop() {
       u8g2.sendBuffer();
     } else if (cmd.startsWith("COLOR:")) {
       setMochiColorHex(cmd.substring(6));
+      u8g2.sendBuffer();
+    } else if (cmd.startsWith("BG:")) {
+      setMochiBgHex(cmd.substring(3));
       u8g2.sendBuffer();
     } else if (cmd.startsWith("FACE:")) {
       switchAvatarEmotion(cmd.substring(5));

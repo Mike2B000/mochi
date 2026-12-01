@@ -1,3 +1,4 @@
+#include <HTTPClient.h>
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>
@@ -50,10 +51,18 @@ static I2SClass audioI2s;
 
 static uint16_t mochiColor = 0x07FF;
 static String mochiHexColor = "#00ffff";
-static const uint16_t bgColor = 0x0000;
+static uint16_t bgColor = 0x0000;
+static String mochiBgHex = "#000000";
+static uint16_t *wallpaperBuf = nullptr;
+static bool wallpaperActive = false;
 static uint8_t amoledBrightness = 220;
 static bool autoReactiveTheme = true;
 static bool sdCardReady = false;
+
+static bool soundMuted = false;
+static String cachedWeatherText = "";
+static unsigned long lastWeatherFetchMs = 0;
+
 
 static bool clockModeActive = false;
 static bool pomodoroRunning = false;
@@ -119,6 +128,54 @@ static void setMochiColorHex(String hex) {
     mochiPrefs.putString("color", mochiHexColor);
     mochiPrefs.putBool("auto", false);
     mochiPrefs.end();
+}
+
+
+static void setMochiBgHex(String hex) {
+    if (!hex.startsWith("#")) hex = "#" + hex;
+    mochiBgHex = hex;
+    bgColor = hexToRgb565(hex);
+    wallpaperActive = false;
+    mochiPrefs.begin("mochi_ui", false);
+    mochiPrefs.putString("bgcolor", mochiBgHex);
+    mochiPrefs.putBool("wp_on", false);
+    mochiPrefs.end();
+    if (gfx) gfx->fillScreen(bgColor);
+}
+
+static bool loadWallpaperFromFile() {
+    const size_t wpBytes = 448UL * 368UL * 2UL;
+    if (!wallpaperBuf) {
+        wallpaperBuf = (uint16_t *)ps_malloc(wpBytes);
+    }
+    if (!wallpaperBuf) return false;
+
+    File f;
+    if (sdCardReady && SD_MMC.exists("/bg.rgb565")) {
+        f = SD_MMC.open("/bg.rgb565", FILE_READ);
+    } else if (LittleFS.exists("/bg.rgb565")) {
+        f = LittleFS.open("/bg.rgb565", FILE_READ);
+    }
+    if (!f || f.size() < wpBytes) {
+        if (f) f.close();
+        wallpaperActive = false;
+        return false;
+    }
+    size_t readBytes = f.read((uint8_t *)wallpaperBuf, wpBytes);
+    f.close();
+    wallpaperActive = (readBytes == wpBytes);
+    return wallpaperActive;
+}
+
+static void loadMochiBg() {
+    mochiPrefs.begin("mochi_ui", true);
+    mochiBgHex = mochiPrefs.getString("bgcolor", "#000000");
+    bool wpWanted = mochiPrefs.getBool("wp_on", false);
+    mochiPrefs.end();
+    bgColor = hexToRgb565(mochiBgHex);
+    if (wpWanted) {
+        loadWallpaperFromFile();
+    }
 }
 
 static void loadMochiColor() {
@@ -193,6 +250,29 @@ static void initAudioHardware() {
     audioI2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
+
+static void playMochiChirp(int f1, int f2, int msEach = 55) {
+    if (soundMuted) return;
+    int freqs[2] = {f1, f2};
+    const int sr = 16000;
+    int samples = (sr * msEach) / 1000;
+    int16_t buf[256];
+    for (int t = 0; t < 2; t++) {
+        if (freqs[t] <= 0) continue;
+        int period = sr / freqs[t];
+        int rem = samples;
+        while (rem > 0) {
+            int chunk = min(rem, 256);
+            for (int i = 0; i < chunk; i++) {
+                int pos = (samples - rem + i) % period;
+                buf[i] = (pos < period / 2) ? 4500 : -4500;
+            }
+            audioI2s.write((uint8_t *)buf, chunk * 2);
+            rem -= chunk;
+        }
+    }
+}
+
 static uint16_t getActiveThemeColor() {
     if (!autoReactiveTheme) return mochiColor;
     if (voiceListeningNow) return 0xF81F;
@@ -212,7 +292,13 @@ static void drawAiAvatarOverlay(uint16_t activeColor) {
     }
     if (aiMouthLevel <= 2 || (millis() - lastTalkMs > 450)) return;
 
-    gfx->fillRect(100, 210, 248, 130, bgColor);
+    if (wallpaperActive && wallpaperBuf) {
+        for (int myRow = 210; myRow < 340; myRow++) {
+            gfx->draw16bitRGBBitmap(100, myRow, wallpaperBuf + (myRow * 448) + 100, 248, 1);
+        }
+    } else {
+        gfx->fillRect(100, 210, 248, 130, bgColor);
+    }
     int mouthW = 68 + (aiMouthLevel * 116) / 100;
     int mouthH = 14 + (aiMouthLevel * 76) / 100;
     int mx = (448 - mouthW) / 2;
@@ -229,24 +315,73 @@ static void drawAiAvatarOverlay(uint16_t activeColor) {
     }
 }
 
+
+static void updateDeskWeather() {
+    if (WiFi.status() != WL_CONNECTED) return;
+    if (lastWeatherFetchMs != 0 && (millis() - lastWeatherFetchMs < 900000UL)) return;
+    lastWeatherFetchMs = millis();
+
+    HTTPClient http;
+    http.setTimeout(2500);
+    if (http.begin("http://open-meteo.com")) {
+        int code = http.GET();
+        if (code == 200) {
+            String payload = http.getString();
+            int tIdx = payload.indexOf("\"temperature\":");
+            int wIdx = payload.indexOf("\"weathercode\":");
+            if (tIdx > 0 && wIdx > 0) {
+                float tempF = payload.substring(tIdx + 14).toFloat();
+                int wCode = payload.substring(wIdx + 14).toInt();
+                const char *cond = (wCode == 0) ? "CLEAR" : (wCode <= 3) ? "CLOUDY" : (wCode < 70) ? "RAIN" : (wCode < 80) ? "SNOW" : "STORM";
+                char wBuf[32];
+                snprintf(wBuf, sizeof(wBuf), "%.0fF %s", tempF, cond);
+                cachedWeatherText = String(wBuf);
+            }
+        }
+        http.end();
+    }
+}
+
 static void drawDeskClockAndPomodoro(uint16_t activeColor) {
+    updateDeskWeather();
     gfx->fillScreen(bgColor);
     struct tm timeinfo;
     char timeStr[16] = "12:00";
     char dateStr[24] = "MOCHI DESK";
+    int shiftX = 0, shiftY = 0;
+
     if (getLocalTime(&timeinfo, 10)) {
         strftime(timeStr, sizeof(timeStr), "%I:%M", &timeinfo);
         strftime(dateStr, sizeof(dateStr), "%a, %b %d", &timeinfo);
+        // Subtle AMOLED burn-in protection shift every minute
+        shiftX = (timeinfo.tm_min % 7) - 3;
+        shiftY = ((timeinfo.tm_min / 2) % 5) - 2;
+
+        // Auto night-dim between 11 PM and 7 AM
+        static int lastHourChecked = -1;
+        if (timeinfo.tm_hour != lastHourChecked) {
+            lastHourChecked = timeinfo.tm_hour;
+            uint8_t targetB = (timeinfo.tm_hour >= 23 || timeinfo.tm_hour < 7) ? 38 : amoledBrightness;
+            amoled_bus->beginWrite();
+            amoled_bus->writeCommand(0x51);
+            amoled_bus->write(targetB);
+            amoled_bus->endWrite();
+        }
     }
 
     gfx->setTextColor(activeColor);
     gfx->setTextSize(7);
-    gfx->setCursor(65, 65);
+    gfx->setCursor(65 + shiftX, 55 + shiftY);
     gfx->print(timeStr);
 
     gfx->setTextSize(2);
-    gfx->setCursor(135, 145);
+    gfx->setCursor(135 + shiftX, 132 + shiftY);
     gfx->print(dateStr);
+
+    if (cachedWeatherText.length() > 0) {
+        gfx->setCursor(145 + shiftX, 162 + shiftY);
+        gfx->print(cachedWeatherText);
+    }
 
     int bat = getAxpBatteryPercent();
     if (bat >= 0) {
@@ -254,17 +389,18 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
         gfx->printf("%d%%", bat);
     }
 
-    gfx->drawRoundRect(54, 215, 340, 44, 14, activeColor);
+    gfx->drawRoundRect(54 + shiftX, 215 + shiftY, 340, 44, 14, activeColor);
     unsigned long elapsed = pomodoroRunning ? (millis() - pomodoroStartMs) : 0;
     if (elapsed >= POMODORO_DURATION_MS) {
         pomodoroRunning = false;
         elapsed = POMODORO_DURATION_MS;
+        playMochiChirp(1046, 1568, 90);
     }
     int fillW = pomodoroRunning ? (int)((332ULL * elapsed) / POMODORO_DURATION_MS) : 0;
-    if (fillW > 6) gfx->fillRoundRect(58, 219, fillW, 36, 10, dimRgb565(activeColor, 1));
+    if (fillW > 6) gfx->fillRoundRect(58 + shiftX, 219 + shiftY, fillW, 36, 10, dimRgb565(activeColor, 1));
 
     gfx->setTextSize(2);
-    gfx->setCursor(115, 275);
+    gfx->setCursor(115 + shiftX, 275 + shiftY);
     if (pomodoroRunning) {
         unsigned long remSec = (POMODORO_DURATION_MS - elapsed) / 1000;
         gfx->printf("FOCUS  %02lu:%02lu", remSec / 60, remSec % 60);
@@ -287,6 +423,7 @@ class MochiAMOLED : public U8G2_NULL {
 
     void begin() {
         loadMochiColor();
+        loadMochiBg();
         loadTailscaleConfig();
         Wire.begin(I2C_SDA, I2C_SCL);
         gfx->begin();
@@ -301,6 +438,7 @@ class MochiAMOLED : public U8G2_NULL {
         }
         configTime(-6 * 3600, 3600, "pool.ntp.org", "time.nist.gov");
         U8G2::begin();
+        playMochiChirp(880, 1320, 65);
     }
 
     void sendBuffer() {
@@ -328,8 +466,22 @@ class MochiAMOLED : public U8G2_NULL {
             int h = (y & 1) ? 6 : 5;
             int yPos = offsetY + (y * 5) + (y >> 1);
             for (int row = 0; row < h; row++) {
-                gfx->draw16bitRGBBitmap(0, yPos + row, lineBuf, 448, 1);
+                int screenY = yPos + row;
+                if (wallpaperActive && wallpaperBuf) {
+                    uint16_t *wpRow = wallpaperBuf + (screenY * 448);
+                    static uint16_t compRow[448];
+                    for (int px = 0; px < 448; px++) {
+                        compRow[px] = (lineBuf[px] != bgColor) ? lineBuf[px] : wpRow[px];
+                    }
+                    gfx->draw16bitRGBBitmap(0, screenY, compRow, 448, 1);
+                } else {
+                    gfx->draw16bitRGBBitmap(0, screenY, lineBuf, 448, 1);
+                }
             }
+        }
+        if (wallpaperActive && wallpaperBuf) {
+            gfx->draw16bitRGBBitmap(0, 0, wallpaperBuf, 448, 8);
+            gfx->draw16bitRGBBitmap(0, 360, wallpaperBuf + (360 * 448), 448, 8);
         }
         drawAiAvatarOverlay(activeColor);
     }
@@ -396,8 +548,10 @@ static inline int wsReadTouchAnalog() {
         if (maxFingers >= 2) {
             voiceVoxEnabled = !voiceVoxEnabled;
             voiceListeningNow = voiceVoxEnabled;
+            playMochiChirp(voiceVoxEnabled ? 980 : 520, voiceVoxEnabled ? 1320 : 380, 45);
         } else if (abs(dx) > 65 && abs(dx) > abs(dy)) {
             swipeEvent = (dx > 0) ? 1 : -1;
+            playMochiChirp(660, 880, 35);
         } else if (abs(dy) > 65 && abs(dy) > abs(dx)) {
             amoledBrightness = constrain((int)amoledBrightness + (dy < 0 ? 45 : -45), 30, 255);
             amoled_bus->beginWrite();
