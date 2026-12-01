@@ -1,3 +1,4 @@
+#include "amoled_hal.h"
 #include <WiFiUdp.h>
 WiFiUDP avatarUdp;
 char udpPacket[64];
