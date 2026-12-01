@@ -6,11 +6,9 @@
 #include <SensorQMI8658.hpp>
 #include <Preferences.h>
 #include <ESP_I2S.h>
-static I2SClass audioI2s;
 #include <SD_MMC.h>
 #include <time.h>
 
-// --- Waveshare ESP32-S3-Touch-AMOLED-1.8 Pinout ---
 #define LCD_CS    12
 #define LCD_SCK   11
 #define LCD_D0    4
@@ -27,14 +25,12 @@ static I2SClass audioI2s;
 #define AXP2101_ADDR 0x34
 #define ES8311_ADDR  0x18
 
-// I2S Audio Pins (ES8311 Codec + Mic)
 #define I2S_MCLK  16
 #define I2S_BCLK  9
 #define I2S_LRCK  45
 #define I2S_DOUT  8
 #define I2S_DIN   10
 
-// SDMMC Pins
 #define SD_CLK    2
 #define SD_CMD    1
 #define SD_D0     3
@@ -50,6 +46,7 @@ static Arduino_GFX *gfx = new Arduino_SH8601(amoled_bus, LCD_RST, 0, false, 368,
 static SensorQMI8658 qmi;
 static IMUdata accData;
 static Preferences mochiPrefs;
+static I2SClass audioI2s;
 
 static uint16_t mochiColor = 0x07FF;
 static String mochiHexColor = "#00ffff";
@@ -58,7 +55,6 @@ static uint8_t amoledBrightness = 220;
 static bool autoReactiveTheme = true;
 static bool sdCardReady = false;
 
-// Modes & Gestures
 static bool clockModeActive = false;
 static bool pomodoroRunning = false;
 static unsigned long pomodoroStartMs = 0;
@@ -66,16 +62,12 @@ static const unsigned long POMODORO_DURATION_MS = 25UL * 60UL * 1000UL;
 
 static bool voiceVoxEnabled = false;
 static bool voiceListeningNow = false;
-static volatile int swipeEvent = 0; // -1 = prev face, +1 = next face
+static volatile int swipeEvent = 0;
 
-// Tailscale / VPS Config
 static String tsVpsIp = "";
 static uint16_t tsVpsPort = 4210;
-
-// Line buffer for 448px wide DMA transfer
 static uint16_t lineBuf[448];
 
-// AI Avatar Lip-Sync
 static volatile int aiMouthLevel = 0;
 static volatile unsigned long lastTalkMs = 0;
 
@@ -154,10 +146,9 @@ static void saveTailscaleConfig(String ip, uint16_t port) {
     mochiPrefs.end();
 }
 
-// --- AXP2101 PMU Battery & Charging Reader ---
 static int getAxpBatteryPercent() {
     Wire.beginTransmission(AXP2101_ADDR);
-    Wire.write(0xA4); // Battery percentage register
+    Wire.write(0xA4);
     if (Wire.endTransmission(false) != 0) return -1;
     Wire.requestFrom(AXP2101_ADDR, 1);
     if (Wire.available()) return constrain(Wire.read() & 0x7F, 0, 100);
@@ -166,64 +157,54 @@ static int getAxpBatteryPercent() {
 
 static bool isAxpCharging() {
     Wire.beginTransmission(AXP2101_ADDR);
-    Wire.write(0x01); // PMU status2 register
+    Wire.write(0x01);
     if (Wire.endTransmission(false) != 0) return false;
     Wire.requestFrom(AXP2101_ADDR, 1);
-    if (Wire.available()) {
-        uint8_t st = Wire.read();
-        return ((st >> 5) & 0x03) == 1; // Charging state
-    }
+    if (Wire.available()) return ((Wire.read() >> 5) & 0x03) == 1;
     return false;
 }
 
-// --- TCA9554 Expander & ES8311 Audio Init ---
 static void initAudioHardware() {
-    // Enable speaker amp via TCA9554 I2C expander
     Wire.beginTransmission(TCA9554_ADDR);
-    Wire.write(0x03); // Configuration register
-    Wire.write(0x00); // All outputs
+    Wire.write(0x03);
+    Wire.write(0x00);
     Wire.endTransmission();
 
     Wire.beginTransmission(TCA9554_ADDR);
-    Wire.write(0x01); // Output port register
-    Wire.write(0xFF); // Enable PA & peripherals
+    Wire.write(0x01);
+    Wire.write(0xFF);
     Wire.endTransmission();
 
-    // Basic ES8311 I2C wake & ADC/DAC setup (16kHz 16-bit)
     auto writeEs = [](uint8_t reg, uint8_t val) {
         Wire.beginTransmission(ES8311_ADDR);
         Wire.write(reg);
         Wire.write(val);
         Wire.endTransmission();
     };
-    writeEs(0x00, 0x80); // Power up
-    writeEs(0x01, 0xB5); // Clock enable
-    writeEs(0x0D, 0x01); // System power up
-    writeEs(0x0E, 0x02); // Analog PGA/ADC enable
-    writeEs(0x12, 0x00); // DAC enable
-    writeEs(0x14, 0x1A); // Mic PGA gain
-    writeEs(0x32, 0xBF); // Speaker DAC volume
+    writeEs(0x00, 0x80);
+    writeEs(0x01, 0xB5);
+    writeEs(0x0D, 0x01);
+    writeEs(0x0E, 0x02);
+    writeEs(0x12, 0x00);
+    writeEs(0x14, 0x1A);
+    writeEs(0x32, 0xBF);
 
     audioI2s.setPins(I2S_BCLK, I2S_LRCK, I2S_DOUT, I2S_DIN, I2S_MCLK);
     audioI2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
-// --- Auto-Reactive Color Updater ---
 static uint16_t getActiveThemeColor() {
     if (!autoReactiveTheme) return mochiColor;
-    if (voiceListeningNow) return 0xF81F; // Neon Magenta while listening to your voice
+    if (voiceListeningNow) return 0xF81F;
     if (isAxpCharging()) {
-        // Breathing emerald green while charging
         uint8_t pulse = 16 + ((millis() / 20) % 47);
         return (pulse << 5);
     }
     int bat = getAxpBatteryPercent();
-    if (bat >= 0 && bat < 20) return 0xFD20; // Warm Amber low-battery warning
-    // Smooth slow RGB breathing cycle
+    if (bat >= 0 && bat < 20) return 0xFD20;
     return hsvToRgb565((millis() / 60) & 0xFF);
 }
 
-// --- Rounded Glowing Mouth + Listening Overlay ---
 static void drawAiAvatarOverlay(uint16_t activeColor) {
     if (voiceListeningNow) {
         gfx->drawRoundRect(14, 14, 420, 340, 28, 0xF81F);
@@ -248,7 +229,6 @@ static void drawAiAvatarOverlay(uint16_t activeColor) {
     }
 }
 
-// --- Desk Clock & Pomodoro Mode Renderer ---
 static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     gfx->fillScreen(bgColor);
     struct tm timeinfo;
@@ -268,14 +248,12 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     gfx->setCursor(135, 145);
     gfx->print(dateStr);
 
-    // Battery badge
     int bat = getAxpBatteryPercent();
     if (bat >= 0) {
         gfx->setCursor(350, 20);
         gfx->printf("%d%%", bat);
     }
 
-    // Pomodoro 25-min Focus Bar
     gfx->drawRoundRect(54, 215, 340, 44, 14, activeColor);
     unsigned long elapsed = pomodoroRunning ? (millis() - pomodoroStartMs) : 0;
     if (elapsed >= POMODORO_DURATION_MS) {
@@ -286,82 +264,163 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     if (fillW > 6) gfx->fillRoundRect(58, 219, fillW, 36, 10, dimRgb565(activeColor, 1));
 
     gfx->setTextSize(2);
-void setDataRate(int r) {}
-bool available() { return qmi.getDataReady(); }
-void read() {
-if (qmi.getAccelerometer(accData.x, accData.y, accData.z)) {
-cx = accData.x;
-cy = accData.y;
-cz = accData.z;
+    gfx->setCursor(115, 275);
+    if (pomodoroRunning) {
+        unsigned long remSec = (POMODORO_DURATION_MS - elapsed) / 1000;
+        gfx->printf("FOCUS  %02lu:%02lu", remSec / 60, remSec % 60);
+    } else {
+        gfx->print("TAP TO START 25M");
+    }
 }
-}
+
+class MochiAMOLED : public U8G2_NULL {
+  private:
+    uint8_t tileBuf[1024];
+  public:
+    MochiAMOLED() : U8G2_NULL(U8G2_R0) {
+        u8g2_Setup_null(&u8g2, U8G2_R0, u8x8_byte_empty, u8x8_dummy_cb);
+        u8g2.tile_buf_ptr = tileBuf;
+        u8g2.tile_buf_height = 8;
+        u8g2.width = 128;
+        u8g2.height = 64;
+    }
+
+    void begin() {
+        loadMochiColor();
+        loadTailscaleConfig();
+        Wire.begin(I2C_SDA, I2C_SCL);
+        gfx->begin();
+        gfx->setRotation(1);
+        gfx->fillScreen(bgColor);
+        pinMode(TP_INT, INPUT_PULLUP);
+        initAudioHardware();
+
+        SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0);
+        if (SD_MMC.begin("/sdcard", true)) {
+            sdCardReady = true;
+        }
+        configTime(-6 * 3600, 3600, "pool.ntp.org", "time.nist.gov");
+        U8G2::begin();
+    }
+
+    void sendBuffer() {
+        uint16_t activeColor = getActiveThemeColor();
+        if (clockModeActive) {
+            static unsigned long lastClockDraw = 0;
+            if (millis() - lastClockDraw > 500) {
+                lastClockDraw = millis();
+                drawDeskClockAndPomodoro(activeColor);
+            }
+            return;
+        }
+
+        const int offsetY = 8;
+        for (int y = 0; y < 64; y++) {
+            uint8_t page = y >> 3;
+            uint8_t bitMask = 1 << (y & 7);
+            int dstX = 0;
+            for (int x = 0; x < 128; x++) {
+                bool on = (tileBuf[(page * 128) + x] & bitMask) != 0;
+                uint16_t c = on ? activeColor : bgColor;
+                int w = (x & 1) ? 4 : 3;
+                for (int i = 0; i < w; i++) lineBuf[dstX++] = c;
+            }
+            int h = (y & 1) ? 6 : 5;
+            int yPos = offsetY + (y * 5) + (y >> 1);
+            for (int row = 0; row < h; row++) {
+                gfx->draw16bitRGBBitmap(0, yPos + row, lineBuf, 448, 1);
+            }
+        }
+        drawAiAvatarOverlay(activeColor);
+    }
 };
-// --- Multi-Touch Gesture Reader (Swipes, Double-Tap Clock, 2-Finger Voice Toggle) ---
+
+class WaveshareAccelShim {
+  public:
+    float cx = 0.0f, cy = 0.0f, cz = 1.0f;
+    bool begin(TwoWire &wirePort = Wire, uint8_t addr = 0x6B) {
+        if (!qmi.begin(wirePort, QMI8658_L_SLAVE_ADDRESS, I2C_SDA, I2C_SCL)) {
+            if (!qmi.begin(wirePort, QMI8658_H_SLAVE_ADDRESS, I2C_SDA, I2C_SCL)) return false;
+        }
+        qmi.configAccelerometer(SensorQMI8658::ACC_RANGE_4G, SensorQMI8658::ACC_ODR_125Hz, SensorQMI8658::LPF_MODE_0);
+        qmi.enableAccelerometer();
+        return true;
+    }
+    void setScale(int s) {}
+    void setDataRate(int r) {}
+    bool available() { return qmi.getDataReady(); }
+    void read() {
+        if (qmi.getAccelerometer(accData.x, accData.y, accData.z)) {
+            cx = accData.x;
+            cy = accData.y;
+            cz = accData.z;
+        }
+    }
+};
+
 static inline int wsReadTouchAnalog() {
-static bool wasTouching = false;
-static int startX = 0, startY = 0, lastX = 0, lastY = 0;
-static uint8_t maxFingers = 0;
-static unsigned long lastTapReleaseMs = 0;
-Wire.beginTransmission(FT3168_ADDR);
-Wire.write(0x02);
-if (Wire.endTransmission(false) != 0) return 0;
-Wire.requestFrom(FT3168_ADDR, 5);
-if (Wire.available() < 5) return 0;
-uint8_t fingers = Wire.read() & 0x0F;
-uint8_t xh = Wire.read(), xl = Wire.read();
-uint8_t yh = Wire.read(), yl = Wire.read();
-int tx = ((xh & 0x0F) << 8) | xl;
-int ty = ((yh & 0x0F) << 8) | yl;
-if (fingers > 0) {
-if (!wasTouching) {
-wasTouching = true;
-startX = lastX = tx;
-startY = lastY = ty;
-maxFingers = fingers;
-} else {
-lastX = tx;
-lastY = ty;
-if (fingers > maxFingers) maxFingers = fingers;
-}
-return 4095;
-} else if (wasTouching) {
-wasTouching = false;
-int dx = lastX - startX;
-int dy = lastY - startY;
-if (maxFingers >= 2) {
-// Two-finger tap toggles hands-free voice listening (VOX)
-voiceVoxEnabled = !voiceVoxEnabled;
-voiceListeningNow = voiceVoxEnabled;
-} else if (abs(dx) > 65 && abs(dx) > abs(dy)) {
-// Horizontal swipe cycles faces
-swipeEvent = (dx > 0) ? 1 : -1;
-} else if (abs(dy) > 65 && abs(dy) > abs(dx)) {
-// Vertical swipe adjusts brightness
-amoledBrightness = constrain((int)amoledBrightness + (dy < 0 ? 45 : -45), 30, 255);
-// Send SH8601 brightness DCS command 0x51
-amoled_bus->beginWrite();
-amoled_bus->writeCommand(0x51);
-amoled_bus->write(amoledBrightness);
-amoled_bus->endWrite();
-} else {
-// Tap / Double-Tap
-unsigned long now = millis();
-if (now - lastTapReleaseMs < 320) {
-clockModeActive = !clockModeActive;
-gfx->fillScreen(bgColor);
-lastTapReleaseMs = 0;
-} else {
-lastTapReleaseMs = now;
-if (clockModeActive) {
-pomodoroRunning = !pomodoroRunning;
-if (pomodoroRunning) pomodoroStartMs = now;
-}
-}
-}
-}
-return 0;
+    static bool wasTouching = false;
+    static int startX = 0, startY = 0, lastX = 0, lastY = 0;
+    static uint8_t maxFingers = 0;
+    static unsigned long lastTapReleaseMs = 0;
+
+    Wire.beginTransmission(FT3168_ADDR);
+    Wire.write(0x02);
+    if (Wire.endTransmission(false) != 0) return 0;
+    Wire.requestFrom(FT3168_ADDR, 5);
+    if (Wire.available() < 5) return 0;
+
+    uint8_t fingers = Wire.read() & 0x0F;
+    uint8_t xh = Wire.read(), xl = Wire.read();
+    uint8_t yh = Wire.read(), yl = Wire.read();
+    int tx = ((xh & 0x0F) << 8) | xl;
+    int ty = ((yh & 0x0F) << 8) | yl;
+
+    if (fingers > 0) {
+        if (!wasTouching) {
+            wasTouching = true;
+            startX = lastX = tx;
+            startY = lastY = ty;
+            maxFingers = fingers;
+        } else {
+            lastX = tx;
+            lastY = ty;
+            if (fingers > maxFingers) maxFingers = fingers;
+        }
+        return 4095;
+    } else if (wasTouching) {
+        wasTouching = false;
+        int dx = lastX - startX;
+        int dy = lastY - startY;
+
+        if (maxFingers >= 2) {
+            voiceVoxEnabled = !voiceVoxEnabled;
+            voiceListeningNow = voiceVoxEnabled;
+        } else if (abs(dx) > 65 && abs(dx) > abs(dy)) {
+            swipeEvent = (dx > 0) ? 1 : -1;
+        } else if (abs(dy) > 65 && abs(dy) > abs(dx)) {
+            amoledBrightness = constrain((int)amoledBrightness + (dy < 0 ? 45 : -45), 30, 255);
+            amoled_bus->beginWrite();
+            amoled_bus->writeCommand(0x51);
+            amoled_bus->write(amoledBrightness);
+            amoled_bus->endWrite();
+        } else {
+            unsigned long now = millis();
+            if (now - lastTapReleaseMs < 320) {
+                clockModeActive = !clockModeActive;
+                gfx->fillScreen(bgColor);
+                lastTapReleaseMs = 0;
+            } else {
+                lastTapReleaseMs = now;
+                if (clockModeActive) {
+                    pomodoroRunning = !pomodoroRunning;
+                    if (pomodoroRunning) pomodoroStartMs = now;
+                }
+            }
+        }
+    }
+    return 0;
 }
 
 inline MochiAMOLED u8g2;
-
 inline WaveshareAccelShim accel;
