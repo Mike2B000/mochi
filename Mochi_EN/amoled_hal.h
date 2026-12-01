@@ -22,6 +22,9 @@
 #define PIN_TOUCH 21
 #define PIN_BAT   4
 
+#define SCALE_2G  0
+#define ODR_50    0
+
 static Arduino_DataBus *amoled_bus = new Arduino_ESP32QSPI(LCD_CS, LCD_SCK, LCD_D0, LCD_D1, LCD_D2, LCD_D3);
 static Arduino_GFX *gfx = new Arduino_SH8601(amoled_bus, LCD_RST, 0, false, 368, 448);
 
@@ -61,11 +64,11 @@ static void loadMochiColor() {
     mochiColor = hexToRgb565(mochiHexColor);
 }
 
-class AmoledU8g2Shim : public U8G2_NULL {
+class MochiAMOLED : public U8G2_NULL {
   private:
     uint8_t tileBuf[1024];
   public:
-    AmoledU8g2Shim() : U8G2_NULL(U8G2_R0) {
+    MochiAMOLED() : U8G2_NULL(U8G2_R0) {
         u8g2_Setup_null(&u8g2, U8G2_R0, u8x8_byte_empty, u8x8_dummy_cb);
         u8g2.tile_buf_ptr = tileBuf;
         u8g2.tile_buf_height = 8;
@@ -85,7 +88,6 @@ class AmoledU8g2Shim : public U8G2_NULL {
 
     void sendBuffer() {
         const int offsetY = 8;
-        gfx->startWrite();
         for (int y = 0; y < 64; y++) {
             uint8_t page = y >> 3;
             uint8_t bitMask = 1 << (y & 7);
@@ -99,27 +101,25 @@ class AmoledU8g2Shim : public U8G2_NULL {
             int h = (y & 1) ? 6 : 5;
             int yPos = offsetY + (y * 5) + (y >> 1);
             for (int row = 0; row < h; row++) {
-                gfx->writeAddrWindow(0, yPos + row, 448, 1);
-                gfx->writePixels(lineBuf, 448);
+                gfx->draw16bitRGBBitmap(0, yPos + row, lineBuf, 448, 1);
             }
         }
-        gfx->endWrite();
     }
 };
 
-static AmoledU8g2Shim u8g2;
-
-class AmoledAccelShim {
+class WaveshareAccelShim {
   public:
     float cx = 0.0f, cy = 0.0f, cz = 1.0f;
     bool begin(TwoWire &wirePort = Wire, uint8_t addr = 0x6B) {
         if (!qmi.begin(wirePort, QMI8658_L_SLAVE_ADDRESS, I2C_SDA, I2C_SCL)) {
-            return qmi.begin(wirePort, QMI8658_H_SLAVE_ADDRESS, I2C_SDA, I2C_SCL);
+            if (!qmi.begin(wirePort, QMI8658_H_SLAVE_ADDRESS, I2C_SDA, I2C_SCL)) return false;
         }
         qmi.configAccelerometer(SensorQMI8658::ACC_RANGE_4G, SensorQMI8658::ACC_ODR_125Hz, SensorQMI8658::LPF_MODE_0);
         qmi.enableAccelerometer();
         return true;
     }
+    void setScale(int s) {}
+    void setDataRate(int r) {}
     bool available() { return qmi.getDataReady(); }
     void read() {
         if (qmi.getAccelerometer(accData.x, accData.y, accData.z)) {
@@ -130,9 +130,7 @@ class AmoledAccelShim {
     }
 };
 
-static AmoledAccelShim accel;
-
-static inline int readAmoledTouchAdc() {
+static inline int wsReadTouchAnalog() {
     Wire.beginTransmission(FT3168_ADDR);
     Wire.write(0x02);
     if (Wire.endTransmission(false) != 0) return 0;
