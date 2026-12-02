@@ -319,7 +319,10 @@ static void drawAiAvatarOverlay(uint16_t activeColor) {
 
 
 static void updateDeskWeather() {
-    if (WiFi.status() != WL_CONNECTED) return;
+    if (WiFi.status() != WL_CONNECTED) {
+        if (cachedWeatherText.length() == 0) cachedWeatherText = "OFFLINE DESK";
+        return;
+    }
     if (lastWeatherFetchMs != 0 && (millis() - lastWeatherFetchMs < 900000UL)) return;
     lastWeatherFetchMs = millis();
 
@@ -352,7 +355,8 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     char dateStr[24] = "MOCHI DESK";
     int shiftX = 0, shiftY = 0;
 
-    if (getLocalTime(&timeinfo, 10)) {
+    time_t nowSec = time(nullptr);
+    if (localtime_r(&nowSec, &timeinfo)) {
         strftime(timeStr, sizeof(timeStr), "%I:%M", &timeinfo);
         strftime(dateStr, sizeof(dateStr), "%a, %b %d", &timeinfo);
         // Subtle AMOLED burn-in protection shift every minute

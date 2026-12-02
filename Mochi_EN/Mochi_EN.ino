@@ -3857,6 +3857,16 @@ void startWiFiAP() {
 
   
   
+  
+  server.on("/settime", HTTP_GET, []() {
+    if (server.hasArg("epoch")) {
+      time_t ep = (time_t)server.arg("epoch").toInt();
+      struct timeval tv = { .tv_sec = ep, .tv_usec = 0 };
+      settimeofday(&tv, nullptr);
+    }
+    server.send(200, "text/plain", "TIME_SET");
+  });
+
   server.on("/chirp", HTTP_GET, []() {
     playMochiChirp(920, 1480, 60);
     setAiMouthLevel(85);
