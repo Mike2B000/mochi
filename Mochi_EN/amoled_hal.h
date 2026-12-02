@@ -67,6 +67,14 @@ static unsigned long lastWeatherFetchMs = 0;
 
 
 static bool clockModeActive = false;
+
+static bool oracleModeActive = false;
+static String oracleAnswer = "SHAKE ME";
+static unsigned long lastInteractionMs = 0;
+static bool screenSleeping = false;
+static unsigned long lastUserSpeechMs = 0;
+static bool pendingOfflineReply = false;
+
 static bool pomodoroRunning = false;
 static unsigned long pomodoroStartMs = 0;
 static const unsigned long POMODORO_DURATION_MS = 25UL * 60UL * 1000UL;
@@ -347,6 +355,50 @@ static void updateDeskWeather() {
     }
 }
 
+
+static void playR2D2ReplySequence() {
+    int notes[][2] = {{980, 1420}, {1650, 1120}, {760, 1340}, {1520, 1880}};
+    for (int i = 0; i < 4; i++) {
+        setAiMouthLevel(55 + (i % 2) * 35);
+        drawAiAvatarOverlay(getActiveThemeColor());
+        playMochiChirp(notes[i][0], notes[i][1], 55);
+        delay(25);
+    }
+    setAiMouthLevel(0);
+}
+
+static void triggerOracleShake() {
+    const char *answers[] = {
+        "YES!", "NO WAY", "100%", "ASK LATER",
+        "DEFINITELY", "DOUBT IT", "MAYBE", "GO FOR IT"
+    };
+    oracleAnswer = answers[random(0, 8)];
+    playMochiChirp(740, 1480, 75);
+    lastInteractionMs = millis();
+}
+
+static void drawOracleScreen(uint16_t activeColor) {
+    gfx->fillScreen(bgColor);
+    gfx->drawRoundRect(20, 20, 408, 328, 28, activeColor);
+    gfx->drawRoundRect(24, 24, 400, 320, 24, dimRgb565(activeColor, 1));
+
+    gfx->setTextColor(dimRgb565(activeColor, 1));
+    gfx->setTextSize(2);
+    gfx->setCursor(135, 65);
+    gfx->print("MOCHI ORACLE");
+
+    gfx->setTextColor(activeColor);
+    gfx->setTextSize(5);
+    int tx = max(36, 224 - ((int)oracleAnswer.length() * 15));
+    gfx->setCursor(tx, 165);
+    gfx->print(oracleAnswer);
+
+    gfx->setTextColor(dimRgb565(activeColor, 1));
+    gfx->setTextSize(2);
+    gfx->setCursor(110, 275);
+    gfx->print("SHAKE FOR ANSWER");
+}
+
 static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     updateDeskWeather();
     gfx->fillScreen(bgColor);
@@ -448,7 +500,28 @@ class MochiAMOLED : public U8G2_NULL {
     }
 
     void sendBuffer() {
+        if (lastInteractionMs == 0) lastInteractionMs = millis();
+        // Auto-sleep after 5 min idle on battery (never sleeps while charging)
+        if (!screenSleeping && !isAxpCharging() && (millis() - lastInteractionMs > 300000UL)) {
+            screenSleeping = true;
+            amoled_bus->beginWrite();
+            amoled_bus->writeCommand(0x51);
+            amoled_bus->write(0);
+            amoled_bus->endWrite();
+            gfx->fillScreen(0x0000);
+            return;
+        }
+        if (screenSleeping) return;
+
         uint16_t activeColor = getActiveThemeColor();
+        if (oracleModeActive) {
+            static unsigned long lastOracleDraw = 0;
+            if (millis() - lastOracleDraw > 250) {
+                lastOracleDraw = millis();
+                drawOracleScreen(activeColor);
+            }
+            return;
+        }
         if (clockModeActive) {
             static unsigned long lastClockDraw = 0;
             if (millis() - lastClockDraw > 500) {
@@ -509,9 +582,32 @@ class WaveshareAccelShim {
     bool available() { return qmi.getDataReady(); }
     void read() {
         if (qmi.getAccelerometer(accData.x, accData.y, accData.z)) {
+            float dx = fabs(accData.x - cx);
+            float dy = fabs(accData.y - cy);
             cx = accData.x;
             cy = accData.y;
             cz = accData.z;
+            if (dx + dy > 0.45f) {
+                if (screenSleeping) {
+                    screenSleeping = false;
+                    amoled_bus->beginWrite();
+                    amoled_bus->writeCommand(0x51);
+                    amoled_bus->write(amoledBrightness);
+                    amoled_bus->endWrite();
+                }
+                lastInteractionMs = millis();
+            }
+            if (dx + dy > 1.35f) {
+                static unsigned long lastShakeReact = 0;
+                if (millis() - lastShakeReact > 1200) {
+                    lastShakeReact = millis();
+                    if (oracleModeActive) {
+                        triggerOracleShake();
+                    } else {
+                        playMochiChirp(1480, 620, 65);
+                    }
+                }
+            }
         }
     }
 };
@@ -535,6 +631,14 @@ static inline int wsReadTouchAnalog() {
     int ty = ((yh & 0x0F) << 8) | yl;
 
     if (fingers > 0) {
+        lastInteractionMs = millis();
+        if (screenSleeping) {
+            screenSleeping = false;
+            amoled_bus->beginWrite();
+            amoled_bus->writeCommand(0x51);
+            amoled_bus->write(amoledBrightness);
+            amoled_bus->endWrite();
+        }
         if (!wasTouching) {
             wasTouching = true;
             startX = lastX = tx;
@@ -565,17 +669,29 @@ static inline int wsReadTouchAnalog() {
             amoled_bus->write(amoledBrightness);
             amoled_bus->endWrite();
         } else {
+            static uint8_t tapStreak = 0;
             unsigned long now = millis();
-            if (now - lastTapReleaseMs < 320) {
-                clockModeActive = !clockModeActive;
-                gfx->fillScreen(bgColor);
-                lastTapReleaseMs = 0;
+            if (now - lastTapReleaseMs < 340) {
+                tapStreak++;
             } else {
-                lastTapReleaseMs = now;
-                if (clockModeActive) {
-                    pomodoroRunning = !pomodoroRunning;
-                    if (pomodoroRunning) pomodoroStartMs = now;
-                }
+                tapStreak = 1;
+            }
+            lastTapReleaseMs = now;
+
+            if (tapStreak == 2) {
+                clockModeActive = !clockModeActive;
+                oracleModeActive = false;
+                gfx->fillScreen(bgColor);
+            } else if (tapStreak >= 3) {
+                oracleModeActive = !oracleModeActive;
+                clockModeActive = false;
+                oracleAnswer = "SHAKE ME";
+                gfx->fillScreen(bgColor);
+                playMochiChirp(880, 1320, 45);
+                tapStreak = 0;
+            } else if (clockModeActive) {
+                pomodoroRunning = !pomodoroRunning;
+                if (pomodoroRunning) pomodoroStartMs = now;
             }
         }
     }
