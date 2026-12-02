@@ -1,5 +1,7 @@
 #include <HTTPClient.h>
 #pragma once
+#include <WiFi.h>
+#include <LittleFS.h>
 #include <Arduino.h>
 #include <Wire.h>
 #include <U8g2lib.h>
