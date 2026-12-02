@@ -468,76 +468,6 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
 }
 
 
-// --- Physical Side Buttons: BOOT (GPIO 0) -> Main Menu, PWR (AXP2101) -> Voice VOX ---
-static void pollPhysicalSideButtons() {
-    static bool lastBootState = HIGH;
-    static unsigned long lastBtnMs = 0;
-    unsigned long now = millis();
-    if (now - lastBtnMs < 220) return;
-
-    // 1. BOOT button on GPIO 0 (Active LOW) -> Toggle Main Menu
-    bool curBoot = digitalRead(0);
-    if (lastBootState == HIGH && curBoot == LOW) {
-        lastBtnMs = now;
-        lastInteractionMs = now;
-        if (screenSleeping) {
-            screenSleeping = false;
-            amoled_bus->beginWrite();
-            amoled_bus->writeCommand(0x51);
-            amoled_bus->write(amoledBrightness);
-            amoled_bus->endWrite();
-            gfx->fillScreen(bgColor);
-            lastBootState = curBoot;
-            return;
-        }
-        if (flashlightActive) {
-            flashlightActive = false;
-            sosBeaconActive = false;
-            amoled_bus->beginWrite();
-            amoled_bus->writeCommand(0x51);
-            amoled_bus->write(amoledBrightness);
-            amoled_bus->endWrite();
-        }
-        activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
-        clockModeActive = false;
-        oracleModeActive = false;
-        pongModeActive = false;
-        gfx->fillScreen(bgColor);
-        playMochiChirp(880, 1250, 35);
-    }
-    lastBootState = curBoot;
-
-    // 2. PWR button short-press via AXP2101 IRQ status register 0x49 (bit 3 = POK short press)
-    Wire.beginTransmission(AXP2101_ADDR);
-    Wire.write(0x49);
-    if (Wire.endTransmission(false) == 0) {
-        Wire.requestFrom(AXP2101_ADDR, 1);
-        if (Wire.available()) {
-            uint8_t irq = Wire.read();
-            if (irq & 0x08) {
-                // Clear AXP2101 IRQ flag
-                Wire.beginTransmission(AXP2101_ADDR);
-                Wire.write(0x49);
-                Wire.write(0x08);
-                Wire.endTransmission();
-
-                lastBtnMs = now;
-                lastInteractionMs = now;
-                if (screenSleeping) {
-                    screenSleeping = false;
-                    amoled_bus->beginWrite();
-                    amoled_bus->writeCommand(0x51);
-                    amoled_bus->write(amoledBrightness);
-                    amoled_bus->endWrite();
-                } else {
-                    voiceVoxEnabled = !voiceVoxEnabled;
-                    voiceListeningNow = voiceVoxEnabled;
-                    playMochiChirp(voiceVoxEnabled ? 980 : 520, voiceVoxEnabled ? 1320 : 380, 45);
-                }
-            }
-        }
-    }
-}
 
 class MochiAMOLED : public U8G2_NULL {
   private:
@@ -770,6 +700,77 @@ static inline int wsReadTouchAnalog() {
         }
     }
     return 0;
+}
+
+// --- Physical Side Buttons: BOOT (GPIO 0) -> Main Menu, PWR (AXP2101) -> Voice VOX ---
+static void pollPhysicalSideButtons() {
+    static bool lastBootState = HIGH;
+    static unsigned long lastBtnMs = 0;
+    unsigned long now = millis();
+    if (now - lastBtnMs < 220) return;
+
+    // 1. BOOT button on GPIO 0 (Active LOW) -> Toggle Main Menu
+    bool curBoot = digitalRead(0);
+    if (lastBootState == HIGH && curBoot == LOW) {
+        lastBtnMs = now;
+        lastInteractionMs = now;
+        if (screenSleeping) {
+            screenSleeping = false;
+            amoled_bus->beginWrite();
+            amoled_bus->writeCommand(0x51);
+            amoled_bus->write(amoledBrightness);
+            amoled_bus->endWrite();
+            gfx->fillScreen(bgColor);
+            lastBootState = curBoot;
+            return;
+        }
+        if (flashlightActive) {
+            flashlightActive = false;
+            sosBeaconActive = false;
+            amoled_bus->beginWrite();
+            amoled_bus->writeCommand(0x51);
+            amoled_bus->write(amoledBrightness);
+            amoled_bus->endWrite();
+        }
+        activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
+        clockModeActive = false;
+        oracleModeActive = false;
+        pongModeActive = false;
+        gfx->fillScreen(bgColor);
+        playMochiChirp(880, 1250, 35);
+    }
+    lastBootState = curBoot;
+
+    // 2. PWR button short-press via AXP2101 IRQ status register 0x49 (bit 3 = POK short press)
+    Wire.beginTransmission(AXP2101_ADDR);
+    Wire.write(0x49);
+    if (Wire.endTransmission(false) == 0) {
+        Wire.requestFrom(AXP2101_ADDR, 1);
+        if (Wire.available()) {
+            uint8_t irq = Wire.read();
+            if (irq & 0x08) {
+                // Clear AXP2101 IRQ flag
+                Wire.beginTransmission(AXP2101_ADDR);
+                Wire.write(0x49);
+                Wire.write(0x08);
+                Wire.endTransmission();
+
+                lastBtnMs = now;
+                lastInteractionMs = now;
+                if (screenSleeping) {
+                    screenSleeping = false;
+                    amoled_bus->beginWrite();
+                    amoled_bus->writeCommand(0x51);
+                    amoled_bus->write(amoledBrightness);
+                    amoled_bus->endWrite();
+                } else {
+                    voiceVoxEnabled = !voiceVoxEnabled;
+                    voiceListeningNow = voiceVoxEnabled;
+                    playMochiChirp(voiceVoxEnabled ? 980 : 520, voiceVoxEnabled ? 1320 : 380, 45);
+                }
+            }
+        }
+    }
 }
 
 inline MochiAMOLED u8g2;
