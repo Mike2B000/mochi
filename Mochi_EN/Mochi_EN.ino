@@ -3858,6 +3858,29 @@ void startWiFiAP() {
   
   
   
+  
+  server.on("/pin", HTTP_GET, []() {
+    if (server.hasArg("code")) {
+      String c = server.arg("code");
+      c.trim();
+      watchPinCode = (c.length() == 4) ? c : "";
+      watchLocked = (watchPinCode.length() == 4);
+      mochiPrefs.begin("mochi_stats", false);
+      mochiPrefs.putString("pin", watchPinCode);
+      mochiPrefs.end();
+    }
+    server.send(200, "text/plain", watchPinCode.length() == 4 ? "PIN_SET" : "PIN_OFF");
+  });
+  server.on("/twist", HTTP_GET, []() {
+    if (server.hasArg("act")) {
+      wristTwistAction = constrain(server.arg("act").toInt(), 0, 3);
+      mochiPrefs.begin("mochi_stats", false);
+      mochiPrefs.putUChar("twist_act", wristTwistAction);
+      mochiPrefs.end();
+    }
+    server.send(200, "text/plain", String(wristTwistAction));
+  });
+
   server.on("/settime", HTTP_GET, []() {
     if (server.hasArg("epoch")) {
       time_t ep = (time_t)server.arg("epoch").toInt();

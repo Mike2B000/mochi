@@ -97,6 +97,14 @@ static bool oracleModeActive = false;
 static String oracleAnswer = "SHAKE ME";
 static unsigned long lastInteractionMs = 0;
 static bool screenSleeping = false;
+
+// --- Palm-Cover Sleep, 4-Digit PIN Lock & Wrist-Twist Shortcut ---
+static bool watchLocked = false;
+static String watchPinCode = ""; // Empty = PIN disabled; set 4 digits via web /pin?code=1234 or on-screen
+static String enteredPin = "";
+static unsigned long lastMotionMs = 0;
+static uint8_t wristTwistAction = 0; // 0=Avatar, 1=VOX, 2=Torch, 3=Clock
+
 static unsigned long lastUserSpeechMs = 0;
 static bool pendingOfflineReply = false;
 
@@ -789,6 +797,44 @@ static void drawTouchPiano(uint16_t activeColor) {
     gfx->setCursor(105, 24);
     gfx->print("MOCHI SYNTH PIANO");
 }
+
+static void drawPasscodeLockScreen(uint16_t activeColor) {
+    gfx->fillScreen(0x0000);
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(2);
+    gfx->setCursor(116, 22);
+    gfx->print("ENTER PASSCODE");
+
+    // 4 PIN Dots
+    for (int d = 0; d < 4; d++) {
+        int dx = 136 + d * 46;
+        if (d < (int)enteredPin.length()) {
+            gfx->fillCircle(dx, 64, 10, ULTRA_ORANGE);
+        } else {
+            gfx->drawCircle(dx, 64, 10, ULTRA_ORANGE);
+        }
+    }
+
+    // 3x4 Circular Keypad (1-9, CLR, 0, OK)
+    const char *keys[12] = {"1","2","3","4","5","6","7","8","9","CLR","0","<"};
+    for (int i = 0; i < 12; i++) {
+        int col = i % 3;
+        int row = i / 3;
+        int cx = 85 + col * 120;
+        int cy = 135 + row * 86;
+        gfx->fillCircle(cx, cy, 34, 0x1082);
+        gfx->drawCircle(cx, cy, 34, ULTRA_ORANGE);
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setTextSize(strlen(keys[i]) > 1 ? 2 : 3);
+        int tx = cx - (strlen(keys[i]) > 1 ? 18 : 8);
+        gfx->setCursor(tx, cy - 10);
+        gfx->print(keys[i]);
+    }
+}
+
 static void drawMainMenu(uint16_t activeColor) {
     if (ultraSirenActive) {
         bool phase = ((millis() / 280) % 2) == 0;
@@ -996,6 +1042,11 @@ class MochiAMOLED : public U8G2_NULL {
             drawFlashlightScreen();
             return;
         }
+        if (activeAppMode == APP_MENU && watchLocked && watchPinCode.length() == 4) {
+            static unsigned long lastPinDraw = 0;
+            if (millis() - lastPinDraw > 180) { lastPinDraw = millis(); drawPasscodeLockScreen(activeColor); }
+            return;
+        }
         if (activeAppMode == APP_MENU) {
             static unsigned long lastMenuDraw = 0;
             if (millis() - lastMenuDraw > 220) {
@@ -1151,13 +1202,32 @@ class WaveshareAccelShim {
                 lastInteractionMs = now;
             }
 
-            // 3. Wrist-Flick Shake: Oracle answer in Oracle mode, or snap back to Mochi Avatar from sub-apps
+            if (dx + dy > 0.12f) {
+                lastMotionMs = now;
+            } else if (!watchLocked && watchPinCode.length() == 4 && lastMotionMs > 0 && (now - lastMotionMs > 120000UL)) {
+                watchLocked = true;
+                enteredPin = "";
+                if (activeAppMode == APP_MENU) activeAppMode = APP_AVATAR;
+            }
+
+            // 3. Wrist-Flick Shake: Oracle answer or customizable 1-handed Wrist-Twist Shortcut
             if (dx + dy > 1.45f) {
                 static unsigned long lastShakeReact = 0;
                 if (now - lastShakeReact > 1100) {
                     lastShakeReact = now;
                     if (activeAppMode == APP_ORACLE || oracleModeActive) {
                         triggerOracleShake();
+                    } else if (wristTwistAction == 1) {
+                        voiceVoxEnabled = !voiceVoxEnabled;
+                        voiceListeningNow = voiceVoxEnabled;
+                        playMochiChirp(voiceVoxEnabled ? 980 : 520, voiceVoxEnabled ? 1320 : 380, 45);
+                    } else if (wristTwistAction == 2) {
+                        flashlightActive = !flashlightActive;
+                        amoled_bus->beginWrite(); amoled_bus->writeCommand(0x51); amoled_bus->write(flashlightActive ? 255 : amoledBrightness); amoled_bus->endWrite();
+                        gfx->fillScreen(flashlightActive ? 0xFFFF : bgColor);
+                    } else if (wristTwistAction == 3) {
+                        activeAppMode = (activeAppMode == APP_CLOCK) ? APP_AVATAR : APP_CLOCK;
+                        gfx->fillScreen(0x0000);
                     } else if (activeAppMode != APP_AVATAR) {
                         activeAppMode = APP_AVATAR;
                         clockModeActive = false;
@@ -1226,7 +1296,18 @@ static inline int wsReadTouchAnalog() {
         int dx = lastX - startX;
         int dy = lastY - startY;
 
-        if (maxFingers >= 2) {
+        if (maxFingers >= 3) {
+            // Palm-Cover Screen to Sleep & Mute Immediately
+            screenSleeping = true;
+            ultraSirenActive = false;
+            flashlightActive = false;
+            amoled_bus->beginWrite();
+            amoled_bus->writeCommand(0x51);
+            amoled_bus->write(0);
+            amoled_bus->endWrite();
+            gfx->fillScreen(0x0000);
+            return 0;
+        } else if (maxFingers == 2) {
             if (millis() - touchDownMs > 750) {
                 flashlightActive = !flashlightActive;
                 sosBeaconActive = false;
@@ -1269,6 +1350,33 @@ static inline int wsReadTouchAnalog() {
                 gfx->fillScreen(bgColor);
                 playMochiChirp(880, 1200, 35);
                 tapStreak = 0;
+            } else if (activeAppMode == APP_MENU && watchLocked && watchPinCode.length() == 4) {
+                if (lastY >= 95) {
+                    int col = constrain((lastX - 25) / 120, 0, 2);
+                    int row = constrain((lastY - 95) / 86, 0, 3);
+                    int idx = row * 3 + col;
+                    const char *digits[12] = {"1","2","3","4","5","6","7","8","9","C","0","B"};
+                    char k = digits[idx][0];
+                    playSingleTone(880, 25);
+                    if (k == 'C') {
+                        enteredPin = "";
+                    } else if (k == 'B') {
+                        if (enteredPin.length() > 0) enteredPin.remove(enteredPin.length() - 1);
+                    } else if (enteredPin.length() < 4) {
+                        enteredPin += k;
+                        if (enteredPin.length() == 4) {
+                            if (enteredPin == watchPinCode) {
+                                watchLocked = false;
+                                enteredPin = "";
+                                playMochiChirp(980, 1480, 45);
+                                gfx->fillScreen(0x0000);
+                            } else {
+                                enteredPin = "";
+                                playMochiChirp(320, 220, 70);
+                            }
+                        }
+                    }
+                }
             } else if (activeAppMode == APP_MENU) {
                 if (ultraSirenActive) {
                     ultraSirenActive = false;
