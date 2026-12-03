@@ -85,8 +85,20 @@ enum MochiAppMode {
     APP_MATRIX = 5,
     APP_LEVEL = 6,
     APP_BREATHE = 7,
-    APP_PIANO = 8
+    APP_PIANO = 8,
+    APP_CALC = 9,
+    APP_COMPASS = 10,
+    APP_FLAPPY = 11,
+    APP_MEDID = 12,
+    APP_QR = 13
 };
+static float compassHeading = 0.0f;
+static float waypointHeading = -1.0f;
+static String medIdName = "MOCHI OWNER";
+static String medIdIce  = "ICE: NOT SET";
+static String medIdInfo = "BLOOD: --  ALLERGIES: NONE";
+static String customQrText = "HTTP://192.168.4.1";
+static bool qrShowHotspot = true;
 static MochiAppMode activeAppMode = APP_AVATAR;
 static bool ultraNightMode = false;
 static bool ultraNightManual = false;
