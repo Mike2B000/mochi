@@ -469,6 +469,12 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
 
 
 
+
+static bool flashlightActive = false;
+static bool sosBeaconActive = false;
+static bool pongModeActive = false;
+static void pollPhysicalSideButtons();
+
 class MochiAMOLED : public U8G2_NULL {
   private:
     uint8_t tileBuf[1024];
