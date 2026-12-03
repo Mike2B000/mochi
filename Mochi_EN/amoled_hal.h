@@ -400,6 +400,25 @@ static void drawOracleScreen(uint16_t activeColor) {
     gfx->print("SHAKE FOR ANSWER");
 }
 
+
+static bool ultraNightMode = false;
+static bool ultraNightManual = false;
+static bool ultraSirenActive = false;
+static uint32_t mochiXp = 0;
+static uint16_t mochiLevel = 1;
+
+static void addMochiXp(uint16_t pts) {
+    mochiXp += pts;
+    uint16_t newLvl = 1 + (mochiXp / 100);
+    if (newLvl > mochiLevel) {
+        mochiLevel = newLvl;
+        playMochiChirp(1046, 1568, 70);
+    }
+    mochiPrefs.begin("mochi_stats", false);
+    mochiPrefs.putUInt("xp", mochiXp);
+    mochiPrefs.end();
+}
+
 static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     updateDeskWeather();
     gfx->fillScreen(0x0000);
@@ -537,9 +556,6 @@ enum MochiAppMode {
     APP_PIANO = 8
 };
 static MochiAppMode activeAppMode = APP_AVATAR;
-static bool ultraNightMode = false;
-static bool ultraNightManual = false;
-static bool ultraSirenActive = false;
 
 static void pollPhysicalSideButtons();
 
