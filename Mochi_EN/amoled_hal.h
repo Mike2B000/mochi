@@ -333,7 +333,6 @@ static void playSingleTone(int freq, int msDur = 60) {
             rem -= chunk;
         }
     }
-}
 
 static void loadMochiStats() {
     mochiPrefs.begin("mochi_stats", true);
