@@ -1,3 +1,4 @@
+#include <math.h>
 #include <HTTPClient.h>
 #pragma once
 #include <WiFi.h>
@@ -401,69 +402,119 @@ static void drawOracleScreen(uint16_t activeColor) {
 
 static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     updateDeskWeather();
-    gfx->fillScreen(bgColor);
+    gfx->fillScreen(0x0000);
+
     struct tm timeinfo;
     char timeStr[16] = "12:00";
-    char dateStr[24] = "MOCHI DESK";
-    int shiftX = 0, shiftY = 0;
+    char secStr[8]  = ":00";
+    char dateStr[24] = "THU DEC 03";
+    int sc = 0, shiftX = 0, shiftY = 0;
 
     time_t nowSec = time(nullptr);
     if (localtime_r(&nowSec, &timeinfo)) {
         strftime(timeStr, sizeof(timeStr), "%I:%M", &timeinfo);
-        strftime(dateStr, sizeof(dateStr), "%a, %b %d", &timeinfo);
-        // Subtle AMOLED burn-in protection shift every minute
-        shiftX = (timeinfo.tm_min % 7) - 3;
+        strftime(secStr, sizeof(secStr), ":%S", &timeinfo);
+        strftime(dateStr, sizeof(dateStr), "%a %b %d", &timeinfo);
+        sc = timeinfo.tm_sec;
+
+        shiftX = (timeinfo.tm_min % 5) - 2;
         shiftY = ((timeinfo.tm_min / 2) % 5) - 2;
 
-        // Auto night-dim between 11 PM and 7 AM
-        static int lastHourChecked = -1;
-        if (timeinfo.tm_hour != lastHourChecked) {
-            lastHourChecked = timeinfo.tm_hour;
-            uint8_t targetB = (timeinfo.tm_hour >= 23 || timeinfo.tm_hour < 7) ? 38 : amoledBrightness;
-            amoled_bus->beginWrite();
-            amoled_bus->writeCommand(0x51);
-            amoled_bus->write(targetB);
-            amoled_bus->endWrite();
+        if (!ultraNightManual) {
+            ultraNightMode = (timeinfo.tm_hour >= 23 || timeinfo.tm_hour < 7);
         }
     }
 
-    gfx->setTextColor(activeColor);
-    gfx->setTextSize(7);
-    gfx->setCursor(65 + shiftX, 55 + shiftY);
-    gfx->print(timeStr);
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_DIM    = ultraNightMode ? 0x4000 : 0x4120;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+    const uint16_t ULTRA_CARD   = 0x1082;
 
-    gfx->setTextSize(2);
-    gfx->setCursor(135 + shiftX, 132 + shiftY);
-    gfx->print(dateStr);
+    gfx->drawRoundRect(4 + shiftX, 4 + shiftY, 440, 360, 34, ULTRA_ORANGE);
+    gfx->drawRoundRect(8 + shiftX, 8 + shiftY, 432, 352, 30, ULTRA_DIM);
 
-    if (cachedWeatherText.length() > 0) {
-        gfx->setCursor(145 + shiftX, 162 + shiftY);
-        gfx->print(cachedWeatherText);
+    for (int x = 36; x <= 412; x += 16) {
+        bool major = ((x - 36) % 64 == 0);
+        gfx->drawFastVLine(x + shiftX, 10 + shiftY, major ? 7 : 4, major ? ULTRA_ORANGE : ULTRA_DIM);
+        gfx->drawFastVLine(x + shiftX, 351 + shiftY - (major ? 3 : 0), major ? 7 : 4, major ? ULTRA_ORANGE : ULTRA_DIM);
     }
+
+    int topY = 24 + shiftY;
+    gfx->fillRoundRect(20 + shiftX, topY, 152, 64, 14, ULTRA_CARD);
+    gfx->drawRoundRect(20 + shiftX, topY, 152, 64, 14, ULTRA_DIM);
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(2);
+    gfx->setCursor(32 + shiftX, topY + 10);
+    gfx->print(dateStr);
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setCursor(32 + shiftX, topY + 36);
+    gfx->print(cachedWeatherText.length() > 0 ? cachedWeatherText.substring(0, 10) : "OFFLINE");
+
+    gfx->fillRoundRect(180 + shiftX, topY, 116, 64, 14, ULTRA_CARD);
+    gfx->drawRoundRect(180 + shiftX, topY, 116, 64, 14, ULTRA_ORANGE);
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(1);
+    gfx->setCursor(204 + shiftX, topY + 10);
+    gfx->print("MOCHI LVL");
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(3);
+    gfx->setCursor(206 + shiftX, topY + 28);
+    gfx->printf("%u", mochiLevel);
 
     int bat = getAxpBatteryPercent();
-    if (bat >= 0) {
-        gfx->setCursor(350, 20);
-        gfx->printf("%d%%", bat);
-    }
+    int dispBat = (bat >= 0) ? bat : 100;
+    uint16_t batCol = isAxpCharging() ? (ultraNightMode ? 0xF800 : 0x07E0) : (dispBat < 20 ? 0xF800 : ULTRA_ORANGE);
+    gfx->fillRoundRect(304 + shiftX, topY, 124, 64, 14, ULTRA_CARD);
+    gfx->drawRoundRect(304 + shiftX, topY, 124, 64, 14, batCol);
+    gfx->setTextColor(batCol);
+    gfx->setTextSize(1);
+    gfx->setCursor(326 + shiftX, topY + 10);
+    gfx->print(isAxpCharging() ? "CHARGING" : "BATTERY");
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(3);
+    gfx->setCursor(326 + shiftX, topY + 28);
+    gfx->printf("%d%%", dispBat);
 
-    gfx->drawRoundRect(54 + shiftX, 215 + shiftY, 340, 44, 14, activeColor);
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(9);
+    gfx->setCursor(38 + shiftX, 112 + shiftY);
+    gfx->print(timeStr);
+
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(3);
+    gfx->setCursor(356 + shiftX, 152 + shiftY);
+    gfx->print(secStr);
+
+    gfx->drawRoundRect(24 + shiftX, 196 + shiftY, 400, 12, 6, ULTRA_DIM);
+    int secFill = max(6, (396 * sc) / 59);
+    gfx->fillRoundRect(26 + shiftX, 198 + shiftY, secFill, 8, 4, ULTRA_ORANGE);
+
+    int botY = 222 + shiftY;
+    gfx->fillRoundRect(20 + shiftX, botY, 408, 112, 18, ULTRA_CARD);
+    gfx->drawRoundRect(20 + shiftX, botY, 408, 112, 18, pomodoroRunning ? ULTRA_ORANGE : ULTRA_DIM);
+
     unsigned long elapsed = pomodoroRunning ? (millis() - pomodoroStartMs) : 0;
     if (elapsed >= POMODORO_DURATION_MS) {
         pomodoroRunning = false;
         elapsed = POMODORO_DURATION_MS;
         playMochiChirp(1046, 1568, 90);
+        addMochiXp(50);
     }
-    int fillW = pomodoroRunning ? (int)((332ULL * elapsed) / POMODORO_DURATION_MS) : 0;
-    if (fillW > 6) gfx->fillRoundRect(58 + shiftX, 219 + shiftY, fillW, 36, 10, dimRgb565(activeColor, 1));
 
+    gfx->setTextColor(ULTRA_ORANGE);
     gfx->setTextSize(2);
-    gfx->setCursor(115 + shiftX, 275 + shiftY);
+    gfx->setCursor(38 + shiftX, botY + 14);
     if (pomodoroRunning) {
         unsigned long remSec = (POMODORO_DURATION_MS - elapsed) / 1000;
-        gfx->printf("FOCUS  %02lu:%02lu", remSec / 60, remSec % 60);
+        gfx->printf("FOCUS CHRONOGRAPH   %02lu:%02lu", remSec / 60, remSec % 60);
     } else {
-        gfx->print("TAP TO START 25M");
+        gfx->print("25M FOCUS TIMER  •  TAP TO START");
+    }
+
+    gfx->drawRoundRect(38 + shiftX, botY + 48, 372, 42, 12, ULTRA_ORANGE);
+    int fillW = pomodoroRunning ? (int)((364ULL * elapsed) / POMODORO_DURATION_MS) : 0;
+    if (fillW > 8) {
+        gfx->fillRoundRect(42 + shiftX, botY + 52, fillW, 34, 9, ULTRA_ORANGE);
     }
 }
 
@@ -486,6 +537,9 @@ enum MochiAppMode {
     APP_PIANO = 8
 };
 static MochiAppMode activeAppMode = APP_AVATAR;
+static bool ultraNightMode = false;
+static bool ultraNightManual = false;
+static bool ultraSirenActive = false;
 
 static void pollPhysicalSideButtons();
 
