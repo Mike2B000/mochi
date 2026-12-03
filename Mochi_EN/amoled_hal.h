@@ -32,6 +32,12 @@
 #define AXP2101_ADDR 0x34
 #define ES8311_ADDR  0x18
 
+#define ES7210_ADDR  0x40
+static uint32_t dailySteps = 0;
+static unsigned long lastStepMs = 0;
+static bool wristWasDown = true;
+
+
 #define I2S_MCLK  16
 #define I2S_BCLK  9
 #define I2S_LRCK  45
@@ -290,6 +296,30 @@ static void initAudioHardware() {
     writeEs(0x14, 0x1A);
     writeEs(0x32, 0xBF);
 
+    
+    // Initialize ES7210 Dual Digital Microphone Array (I2C 0x40)
+    auto write7210 = [](uint8_t reg, uint8_t val) {
+        Wire.beginTransmission(ES7210_ADDR);
+        Wire.write(reg);
+        Wire.write(val);
+        Wire.endTransmission();
+    };
+    write7210(0x00, 0xFF);
+    delay(10);
+    write7210(0x00, 0x32);
+    write7210(0x09, 0x30);
+    write7210(0x0A, 0x30);
+    write7210(0x20, 0x0A);
+    write7210(0x21, 0x2A);
+    write7210(0x22, 0x0A);
+    write7210(0x23, 0x2A);
+    write7210(0x01, 0x7F);
+    write7210(0x06, 0x00);
+    write7210(0x4B, 0x0F);
+    write7210(0x4C, 0x0F);
+    write7210(0x00, 0x71);
+    write7210(0x00, 0x41);
+
     audioI2s.setPins(I2S_BCLK, I2S_LRCK, I2S_DOUT, I2S_DIN, I2S_MCLK);
     audioI2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
@@ -526,12 +556,12 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     gfx->drawRoundRect(168 + shiftX, topY, 102, 68, 16, ULTRA_ORANGE);
     gfx->setTextColor(ULTRA_ORANGE);
     gfx->setTextSize(1);
-    gfx->setCursor(192 + shiftX, topY + 12);
-    gfx->print("MOCHI LV");
+    gfx->setCursor(184 + shiftX, topY + 10);
+    gfx->printf("STEPS LV%u", mochiLevel);
     gfx->setTextColor(ULTRA_TEXT);
-    gfx->setTextSize(3);
-    gfx->setCursor(196 + shiftX, topY + 30);
-    gfx->printf("%u", mochiLevel);
+    gfx->setTextSize(2);
+    gfx->setCursor(182 + shiftX, topY + 34);
+    gfx->printf("%lu", dailySteps);
 
     int bat = getAxpBatteryPercent();
     int dispBat = (bat >= 0) ? bat : 100;
@@ -1078,6 +1108,38 @@ class WaveshareAccelShim {
             cx = accData.x;
             cy = accData.y;
             cz = accData.z;
+
+            unsigned long now = millis();
+
+            // 1. Offline 3-Axis Step Counter (peak magnitude > 1.28g)
+            float mag = sqrtf(cx * cx + cy * cy + cz * cz);
+            if (mag > 1.28f && (now - lastStepMs > 320)) {
+                lastStepMs = now;
+                dailySteps++;
+                if ((dailySteps % 25) == 0) {
+                    mochiPrefs.begin("mochi_stats", false);
+                    mochiPrefs.putUInt("steps", dailySteps);
+                    mochiPrefs.end();
+                }
+            }
+
+            // 2. Smart Raise-to-Wake: lifting wrist into viewing angle wakes onto Watch Face
+            bool wristViewingAngle = (cz > 0.55f && fabs(cy) < 0.65f);
+            if (!wristViewingAngle) {
+                wristWasDown = true;
+            } else if (wristWasDown && screenSleeping) {
+                wristWasDown = false;
+                screenSleeping = false;
+                lastInteractionMs = now;
+                activeAppMode = APP_CLOCK;
+                amoled_bus->beginWrite();
+                amoled_bus->writeCommand(0x51);
+                amoled_bus->write(amoledBrightness);
+                amoled_bus->endWrite();
+                gfx->fillScreen(0x0000);
+                return;
+            }
+
             if (dx + dy > 0.45f) {
                 if (screenSleeping) {
                     screenSleeping = false;
@@ -1086,14 +1148,22 @@ class WaveshareAccelShim {
                     amoled_bus->write(amoledBrightness);
                     amoled_bus->endWrite();
                 }
-                lastInteractionMs = millis();
+                lastInteractionMs = now;
             }
-            if (dx + dy > 1.35f) {
+
+            // 3. Wrist-Flick Shake: Oracle answer in Oracle mode, or snap back to Mochi Avatar from sub-apps
+            if (dx + dy > 1.45f) {
                 static unsigned long lastShakeReact = 0;
-                if (millis() - lastShakeReact > 1200) {
-                    lastShakeReact = millis();
+                if (now - lastShakeReact > 1100) {
+                    lastShakeReact = now;
                     if (activeAppMode == APP_ORACLE || oracleModeActive) {
                         triggerOracleShake();
+                    } else if (activeAppMode != APP_AVATAR) {
+                        activeAppMode = APP_AVATAR;
+                        clockModeActive = false;
+                        pongModeActive = false;
+                        gfx->fillScreen(bgColor);
+                        playMochiChirp(980, 660, 40);
                     } else {
                         playMochiChirp(1480, 620, 65);
                     }
