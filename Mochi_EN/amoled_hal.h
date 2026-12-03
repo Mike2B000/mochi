@@ -867,6 +867,13 @@ static void drawWayfinderCompass() {
     gfx->print(waypointHeading >= 0.0f ? "WAYPOINT SET • TAP NEW" : "TAP TO DROP WAYPOINT");
 }
 
+
+static float flappyY = 250.0f, flappyVel = 0.0f;
+static float pipeX = 410.0f;
+static int pipeGapY = 220;
+static int flappyScore = 0;
+static uint16_t flappyHighScore = 0;
+
 static void drawFlappyMochi() {
     gfx->fillScreen(0x0000);
     const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
