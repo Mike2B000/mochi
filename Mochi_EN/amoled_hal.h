@@ -473,6 +473,20 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
 static bool flashlightActive = false;
 static bool sosBeaconActive = false;
 static bool pongModeActive = false;
+
+enum MochiAppMode {
+    APP_AVATAR = 0,
+    APP_MENU = 1,
+    APP_CLOCK = 2,
+    APP_ORACLE = 3,
+    APP_PONG = 4,
+    APP_MATRIX = 5,
+    APP_LEVEL = 6,
+    APP_BREATHE = 7,
+    APP_PIANO = 8
+};
+static MochiAppMode activeAppMode = APP_AVATAR;
+
 static void pollPhysicalSideButtons();
 
 class MochiAMOLED : public U8G2_NULL {
