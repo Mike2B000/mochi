@@ -3859,6 +3859,16 @@ void startWiFiAP() {
   
   
   
+  
+  server.on("/medid", HTTP_GET, []() {
+    mochiPrefs.begin("mochi_stats", false);
+    if (server.hasArg("name")) { medIdName = server.arg("name"); mochiPrefs.putString("med_name", medIdName); }
+    if (server.hasArg("ice"))  { medIdIce  = server.arg("ice");  mochiPrefs.putString("med_ice", medIdIce); }
+    if (server.hasArg("info")) { medIdInfo = server.arg("info"); mochiPrefs.putString("med_info", medIdInfo); }
+    mochiPrefs.end();
+    server.send(200, "text/plain", "MEDID_SAVED");
+  });
+
   server.on("/pin", HTTP_GET, []() {
     if (server.hasArg("code")) {
       String c = server.arg("code");

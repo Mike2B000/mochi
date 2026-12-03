@@ -798,6 +798,161 @@ static void drawTouchPiano(uint16_t activeColor) {
     gfx->print("MOCHI SYNTH PIANO");
 }
 
+
+static void drawWayfinderCompass() {
+    gfx->fillScreen(0x0000);
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_DIM    = ultraNightMode ? 0x4000 : 0x4120;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+
+    // Smoothly integrate IMU yaw/tilt into 0..359 degree heading
+    compassHeading += accData.x * 4.5f;
+    while (compassHeading < 0.0f) compassHeading += 360.0f;
+    while (compassHeading >= 360.0f) compassHeading -= 360.0f;
+
+    int cx = 205, cy = 240, r = 156;
+    gfx->drawCircle(cx, cy, r, ULTRA_ORANGE);
+    gfx->drawCircle(cx, cy, r - 5, ULTRA_DIM);
+
+    // Rotating Degree Ticks & Cardinal Markers (N, E, S, W)
+    const char *cards[4] = {"N", "E", "S", "W"};
+    for (int deg = 0; deg < 360; deg += 15) {
+        float relAng = ((deg - compassHeading) - 90.0f) * 0.0174533f;
+        bool cardinal = (deg % 90 == 0);
+        int r1 = r - (cardinal ? 22 : 12);
+        int r2 = r - 5;
+        gfx->drawLine(cx + cosf(relAng) * r1, cy + sinf(relAng) * r1, cx + cosf(relAng) * r2, cy + sinf(relAng) * r2, cardinal ? ULTRA_ORANGE : ULTRA_DIM);
+        if (cardinal) {
+            int tx = cx + cosf(relAng) * (r - 38) - 6;
+            int ty = cy + sinf(relAng) * (r - 38) - 7;
+            gfx->setTextColor(deg == 0 ? 0xF800 : ULTRA_TEXT);
+            gfx->setTextSize(2);
+            gfx->setCursor(tx, ty);
+            gfx->print(cards[deg / 90]);
+        }
+    }
+
+    // Waypoint Backtrack Marker if set
+    if (waypointHeading >= 0.0f) {
+        float wpAng = ((waypointHeading - compassHeading) - 90.0f) * 0.0174533f;
+        int wx = cx + cosf(wpAng) * (r - 16);
+        int wy = cy + sinf(wpAng) * (r - 16);
+        gfx->fillCircle(wx, wy, 9, 0x07E0);
+    }
+
+    // Center Digital Heading Readout + Fixed Top Lubber Line
+    gfx->fillTriangle(cx - 8, cy - r - 12, cx + 8, cy - r - 12, cx, cy - r + 2, ULTRA_ORANGE);
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(4);
+    gfx->setCursor(cx - 46, cy - 16);
+    gfx->printf("%03d", (int)compassHeading);
+
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(2);
+    gfx->setCursor(86, 26);
+    gfx->print("WAYFINDER COMPASS");
+    gfx->setCursor(68, 444);
+    gfx->print(waypointHeading >= 0.0f ? "WAYPOINT SET • TAP NEW" : "TAP TO DROP WAYPOINT");
+}
+
+static void drawFlappyMochi() {
+    gfx->fillScreen(0x0000);
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+
+    // Physics step
+    flappyVel += 0.65f;
+    flappyY += flappyVel;
+    pipeX -= 5.2f;
+
+    if (pipeX < -54) {
+        pipeX = 410;
+        pipeGapY = random(130, 350);
+        flappyScore++;
+        playMochiChirp(980, 1320, 22);
+        if (flappyScore > flappyHighScore) {
+            flappyHighScore = flappyScore;
+            mochiPrefs.begin("mochi_stats", false);
+            mochiPrefs.putUShort("flappy_hi", flappyHighScore);
+            mochiPrefs.end();
+        }
+    }
+
+    int gapHalf = 74;
+    int px = (int)pipeX;
+    // Top & Bottom Neon Laser Gates
+    gfx->fillRoundRect(px, 44, 52, max(4, pipeGapY - gapHalf - 44), 8, ULTRA_ORANGE);
+    gfx->fillRoundRect(px, pipeGapY + gapHalf, 52, max(4, 492 - (pipeGapY + gapHalf)), 8, ULTRA_ORANGE);
+
+    // Glowing Mini-Mochi Avatar Sprite
+    int my = constrain((int)flappyY, 52, 480);
+    gfx->fillRoundRect(74, my - 16, 36, 32, 10, 0x1082);
+    gfx->drawRoundRect(74, my - 16, 36, 32, 10, ULTRA_TEXT);
+    gfx->fillRoundRect(82, my - 6, 7, 10, 3, ULTRA_ORANGE);
+    gfx->fillRoundRect(95, my - 6, 7, 10, 3, ULTRA_ORANGE);
+
+    // Collision check
+    bool hitWall = (flappyY <= 48 || flappyY >= 484);
+    bool hitPipe = (px < 108 && px + 52 > 76) && (my - 14 < pipeGapY - gapHalf || my + 14 > pipeGapY + gapHalf);
+    if (hitWall || hitPipe) {
+        addMochiXp(flappyScore * 5);
+        flappyScore = 0;
+        flappyY = 250.0f;
+        flappyVel = -6.0f;
+        pipeX = 420.0f;
+        playMochiChirp(360, 220, 75);
+    }
+
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(2);
+    gfx->setCursor(20, 14);
+    gfx->printf("FLAPPY:%d   HI:%d", flappyScore, flappyHighScore);
+}
+
+static void drawMedicalIdScreen() {
+    gfx->fillScreen(0x0000);
+    gfx->drawRoundRect(14, 14, 382, 474, 34, 0xF800);
+    gfx->fillRoundRect(14, 14, 382, 64, 34, 0xF800);
+    gfx->setTextColor(0xFFFF);
+    gfx->setTextSize(3);
+    gfx->setCursor(92, 34);
+    gfx->print("* MEDICAL ID *");
+
+    gfx->setTextColor(0xFA60);
+    gfx->setTextSize(2);
+    gfx->setCursor(32, 108);
+    gfx->print("OWNER NAME");
+    gfx->setTextColor(0xFFFF);
+    gfx->setTextSize(3);
+    gfx->setCursor(32, 136);
+    gfx->print(medIdName.substring(0, 18));
+
+    gfx->setTextColor(0xFA60);
+    gfx->setTextSize(2);
+    gfx->setCursor(32, 200);
+    gfx->print("EMERGENCY CONTACT");
+    gfx->setTextColor(0x07E0);
+    gfx->setTextSize(3);
+    gfx->setCursor(32, 228);
+    gfx->print(medIdIce.substring(0, 18));
+
+    gfx->setTextColor(0xFA60);
+    gfx->setTextSize(2);
+    gfx->setCursor(32, 295);
+    gfx->print("MEDICAL NOTES");
+    gfx->setTextColor(0xFFFF);
+    gfx->setTextSize(2);
+    gfx->setCursor(32, 325);
+    gfx->print(medIdInfo.substring(0, 28));
+
+    gfx->fillRoundRect(75, 412, 260, 48, 16, 0x2104);
+    gfx->drawRoundRect(75, 412, 260, 48, 16, 0xF800);
+    gfx->setTextColor(0xFFFF);
+    gfx->setTextSize(2);
+    gfx->setCursor(116, 428);
+    gfx->print("TAP TO RETURN");
+}
+
 static void drawPasscodeLockScreen(uint16_t activeColor) {
     gfx->fillScreen(0x0000);
     const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
@@ -833,6 +988,12 @@ static void drawPasscodeLockScreen(uint16_t activeColor) {
         gfx->setCursor(tx, cy - 10);
         gfx->print(keys[i]);
     }
+    gfx->fillRoundRect(105, 456, 200, 34, 14, 0x3800);
+    gfx->drawRoundRect(105, 456, 200, 34, 14, 0xF800);
+    gfx->setTextColor(0xFFFF);
+    gfx->setTextSize(2);
+    gfx->setCursor(136, 465);
+    gfx->print("* MEDICAL ID");
 }
 
 static void drawMainMenu(uint16_t activeColor) {
@@ -1278,6 +1439,10 @@ static inline int wsReadTouchAnalog() {
             maxFingers = fingers;
             touchDownMs = millis();
 
+            if (activeAppMode == APP_FLAPPY) {
+                flappyVel = -8.5f;
+                playSingleTone(780, 18);
+            }
             if (activeAppMode == APP_PIANO) {
                 int keyIdx = constrain((tx - 12) / 49, 0, 7);
                 const int scaleFreqs[8] = {262, 294, 330, 349, 392, 440, 494, 523};
@@ -1322,8 +1487,19 @@ static inline int wsReadTouchAnalog() {
                 playMochiChirp(voiceVoxEnabled ? 980 : 520, voiceVoxEnabled ? 1320 : 380, 45);
             }
         } else if (abs(dx) > 65 && abs(dx) > abs(dy)) {
-            swipeEvent = (dx > 0) ? 1 : -1;
-            playMochiChirp(660, 880, 35);
+            if (activeAppMode == APP_MENU && !watchLocked) {
+                if (dx < 0) {
+                    activeAppMode = APP_COMPASS;
+                } else {
+                    activeAppMode = APP_FLAPPY;
+                    flappyY = 250.0f; flappyVel = -5.0f; pipeX = 410.0f; flappyScore = 0;
+                }
+                gfx->fillScreen(0x0000);
+                playMochiChirp(880, 1320, 35);
+            } else {
+                swipeEvent = (dx > 0) ? 1 : -1;
+                playMochiChirp(660, 880, 35);
+            }
         } else if (abs(dy) > 65 && abs(dy) > abs(dx)) {
             amoledBrightness = constrain((int)amoledBrightness + (dy < 0 ? 45 : -45), 30, 255);
             amoled_bus->beginWrite();
@@ -1350,8 +1526,17 @@ static inline int wsReadTouchAnalog() {
                 gfx->fillScreen(bgColor);
                 playMochiChirp(880, 1200, 35);
                 tapStreak = 0;
+            } else if (activeAppMode == APP_MEDID) {
+                activeAppMode = watchLocked ? APP_MENU : APP_AVATAR;
+                gfx->fillScreen(0x0000);
+            } else if (activeAppMode == APP_COMPASS) {
+                waypointHeading = compassHeading;
+                playMochiChirp(980, 1480, 40);
             } else if (activeAppMode == APP_MENU && watchLocked && watchPinCode.length() == 4) {
-                if (lastY >= 95) {
+                if (lastY >= 450) {
+                    activeAppMode = APP_MEDID;
+                    gfx->fillScreen(0x0000);
+                } else if (lastY >= 95) {
                     int col = constrain((lastX - 25) / 120, 0, 2);
                     int row = constrain((lastY - 95) / 86, 0, 3);
                     int idx = row * 3 + col;
