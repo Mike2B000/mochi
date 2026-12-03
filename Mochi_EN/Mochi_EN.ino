@@ -195,11 +195,11 @@ extern bool showingWifiNotification;
 //   [6]    height (daima 64)
 //   [7]    format byte:
 //             - MOC2: anlamsiz (genelde 0); ham frame data izler
-//             - MOC3: 3 = RLE+delta sıkıştırma (BIN_FORMAT_RLE_DELTA)
+//             - MOC3: 3 = RLE+delta sikistirma (BIN_FORMAT_RLE_DELTA)
 // Eskiden MOC2'de de header[7] okunup format kontrolune sokuluyordu;
 // artik isMoc3 dali altinda kontrol ediliyor, MOC2 yolunda format okunmuyor.
 #define BIN_FORMAT_RAW 0           // MOC2 placeholder (kullanim disi, doc icin)
-#define BIN_FORMAT_RLE_DELTA 3     // MOC3 sıkıştırma
+#define BIN_FORMAT_RLE_DELTA 3     // MOC3 sikistirma
 
 struct BinHeader {
   char magic[4];          // "MOC2"
@@ -226,7 +226,7 @@ Animation currentAnim;
 // test/sleepTransition). Hicbiri ayni anda kullanilmiyordu (transient: yukle,
 // oynat, free), ama her biri Animation struct'i frames_data pointer'iyla heap
 // fragmentation'a katki sagliyordu. Hepsini tek 'eventAnim' slot'una indirdik.
-// loadAnimation() icindeki freeAnimation cagrisı zaten onceki sahibin frames_data'sini
+// loadAnimation() icindeki freeAnimation cagrisi zaten onceki sahibin frames_data'sini
 // otomatik free ediyor, yani gecisler atomik.
 Animation eventAnim;
 Animation* activeAnim = nullptr;
@@ -252,7 +252,7 @@ unsigned long lastAnimErrorAt = 0;
 
 // Config yukleme durumu UI'da gosterilebilsin. Olasi degerler:
 //   "ok"            - /config.json bulundu, parse basarili
-//   "fresh"         - /config.json yoktu, default'larla baslandı, ilk save yapildi
+//   "fresh"         - /config.json yoktu, default'larla baslandi, ilk save yapildi
 //   "restored-bak"  - /config.json bozuktu, /config.bak'tan geri yuklendi (M-17)
 //   "fallback-defaults" - /config.json bozuk + .bak da yok, default'larla calisiyor
 //                         (kullanici save yapmadan elindeki ayarlari kaybetmemek icin
@@ -489,9 +489,9 @@ uint8_t accelLastPlStatus = 0;         // handleAccelEvents'in son okudugu PL_ST
 // Pickup pattern detection state
 unsigned long accelLastMotionTime = 0;       // son motion interrupt zamani
 bool accelPickupMotionSeen       = false;    // inactivity sonrasi motion geldi mi
-bool accelPickupOrientSeen       = false;    // ardından orientation degisi mi
+bool accelPickupOrientSeen       = false;    // ardindan orientation degisi mi
 
-// Serbest dusme tespiti: kac milisaniye alti-esik kaldı
+// Serbest dusme tespiti: kac milisaniye alti-esik kaldi
 unsigned long accelFreefallStartMs = 0;
 bool accelInFreefall = false;
 
@@ -749,9 +749,9 @@ void applyDisplayBrightness() {
 // FALLBACK YUZ CIZIMI (LittleFS'te dosya yoksa)
 // ============================================================
 void drawFallbackFace() {
-  // Fallback sadece dosya yokken/aktif yüz bozukken görünür.
-  // Kapalı/kısık göz animasyonu burada bilinçli olarak kullanılmıyor; aksi halde
-  // fallback tek frame'de kalırsa kullanıcı bunu "kısık gözde donma" sanıyor.
+  // Fallback sadece dosya yokken/aktif yuz bozukken gorunur.
+  // Kapali/kisik goz animasyonu burada bilincli olarak kullanilmiyor; aksi halde
+  // fallback tek frame'de kalirsa kullanici bunu "kisik gozde donma" saniyor.
   u8g2.clearBuffer();
 
   u8g2.drawRBox(29, 14, 18, 32, 7);
@@ -789,12 +789,12 @@ void drawFallbackFace() {
 //        sanitize-against-files turlari.
 //
 //   3. loadAnimation(name, anim)
-//      - Tum dosyayi alloc'lu olarak heap'e yukler. En agir, en katı.
+//      - Tum dosyayi alloc'lu olarak heap'e yukler. En agir, en kati.
 //      - Kullanim: Animasyon oynayacaksa zaten bu cagriliyor.
 //      - Fail durumunda lastAnimError set ediliyor (P-5).
 //
 // Genel kural: UI/lookup yerlerinde faceFileExists, upload/import
-// noktalarında validateFaceFile, oynatma yapilacak yerde loadAnimation.
+// noktalarinda validateFaceFile, oynatma yapilacak yerde loadAnimation.
 // ============================================================
 // Face cache rebuild. /faces/ dizinini bir kez tarayip .bin'lerin name'lerini
 // tutar; dirty olmadan tekrar cagrilmaz. faceFileExists() bunu transparent kullanir.
@@ -902,7 +902,7 @@ String findFirstUsableFaceName() {
     if(name.length() > 0 && validateFaceFile(name)) return name;
   }
 
-  // Cache doluysa veya beklenmedik şekilde boş kaldıysa dizini doğrudan tara.
+  // Cache doluysa veya beklenmedik sekilde bos kaldiysa dizini dogrudan tara.
   File root = LittleFS.open("/faces");
   if(root && root.isDirectory()) {
     File f = root.openNextFile();
@@ -1134,8 +1134,8 @@ bool loadAnimation(const String& name, Animation& anim) {
   waitingForFaceSelection = false;
   waitingMissingFaceName = "";
 
-  // Aynı Animation slot'una farklı dosya yüklendiğinde pointer adresi değişmeyebilir.
-  // Bu yüzden yeni dosya yüklendiği anda ekranı zorla yeniden çizdiriyoruz.
+  // Ayni Animation slot'una farkli dosya yuklendiginde pointer adresi degismeyebilir.
+  // Bu yuzden yeni dosya yuklendigi anda ekrani zorla yeniden cizdiriyoruz.
   markDisplayDirty();
 
   Serial.printf("[ANIM] loaded face=%s frames=%d\n", name.c_str(), anim.frame_count);
@@ -1151,7 +1151,7 @@ void freeAnimation(Animation& anim) {
   anim.frame_count = 0;
   // Esikilan slot'un name'i bos olmazsa "anim.name == X" testleri eski
   // sahibine takiliyor. ornek: deleted face name'i hala currentAnim.name'de
-  // kaliyor → handleApiDelete yanlis dalları takip ediyor.
+  // kaliyor → handleApiDelete yanlis dallari takip ediyor.
   anim.name = "";
 }
 
@@ -1705,7 +1705,7 @@ bool enableDeepSleepWakeOnTouch() {
   if(accelReady) wakeMask |= (1ULL << PIN_ACCEL_INT1);
   esp_err_t err = esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_TOUCH, 0);
   if(err != ESP_OK) {
-    Serial.printf("Deep sleep GPIO wake kurulamadı: %d\n", (int)err);
+    Serial.printf("Deep sleep GPIO wake kurulamadi: %d\n", (int)err);
     return false;
   }
   return true;
@@ -1894,7 +1894,7 @@ void loadConfig() {
   }
 
   if(!LittleFS.exists("/config.json")) {
-    // Belki onceki acilista /config.bak yedek kalmıs olabilir.
+    // Belki onceki acilista /config.bak yedek kalmis olabilir.
     if(LittleFS.exists("/config.bak")) {
       Serial.println("config.json yok ama config.bak bulundu - geri yukleniyor");
       LittleFS.rename("/config.bak", "/config.json");
@@ -1918,7 +1918,7 @@ void loadConfig() {
         // BASARILI parse - asagidaki block'a bilgi vermek icin doc'u yeniden okumak yerine
         // surec icinde kullaniyoruz. Bu blogu kapatip alt bloga gecmek yerine
         // doc'u burada parse etmis durumdayiz; ana parse'a dusturmek icin asagi
-        // taşıyalim.
+        // tasiyalim.
         parsedOk = true;
       } else {
         Serial.println("Config parse hatasi - .bak deneniyor");
@@ -2214,7 +2214,7 @@ void saveConfig() {
   dumpStringArrayToJson(aObj, "pickupReactions",       accelPickupReactions,      accelPickupCount);
   
   // Atomic write. Once /config.tmp'a yaz, sonra /config.json olarak rename.
-  // Boylece yazma sirasinda gug kesilse bile /config.json son tutarlı haliyle
+  // Boylece yazma sirasinda gug kesilse bile /config.json son tutarli haliyle
   // kalir; sadece /config.tmp partial olur ve bir sonraki acilista temizlenir.
   // Ek: saveConfig basarili olmadan once mevcut /config.json'u /config.bak'a
   // kopyalamiyoruz cunku bu daha karmasik IO ister; loadConfig parse fail
@@ -2414,7 +2414,7 @@ bool loadDefaultIdleFace(bool scheduleIdleEventNow) {
     Serial.println("[DISPLAY] hard idle refresh");
   }
   currentIdleStartTime = now;
-  currentIdleDurationMs = 0; // ana yüz süreyle bitmez, kendi içinde döngü yapar
+  currentIdleDurationMs = 0; // ana yuz sureyle bitmez, kendi icinde dongu yapar
   waitingForFaceSelection = false;
   waitingMissingFaceName = "";
   markDisplayDirty();
@@ -3043,9 +3043,9 @@ void updateAnimation() {
     return;
   }
   
-  // Idle event veya tepki bittikten sonra ekranda ara animasyonun son frame'i kalırsa
-  // bir sonraki dokunmaya kadar "dondu" gibi görünür. Idle modda otomatik event
-  // oynamıyorken aktif slot default yüze işaret etmiyorsa hemen toparla.
+  // Idle event veya tepki bittikten sonra ekranda ara animasyonun son frame'i kalirsa
+  // bir sonraki dokunmaya kadar "dondu" gibi gorunur. Idle modda otomatik event
+  // oynamiyorken aktif slot default yuze isaret etmiyorsa hemen toparla.
   if(mood == MOOD_IDLE && !idleEventPlaying && !waitingForFaceSelection) {
     if(!activeAnim || activeAnim != &currentAnim || !currentAnim.loaded ||
        !currentAnim.frames_data || currentAnim.frame_count == 0 ||
@@ -3059,8 +3059,8 @@ void updateAnimation() {
   // WiFi acikken otomatik random/idle event baslatma. Default yuz aksin;
   // web arayuzu acikken buyuk yuz dosyalariyla heap zorlanmasin.
 
-  // Otomatik eventler kuyruklanmaz. Yalnızca default yüz bir süre stabil kaldıktan
-  // ve son otomatik davranıştan sonra yeterli boşluk oluştuktan sonra başlar.
+  // Otomatik eventler kuyruklanmaz. Yalnizca default yuz bir sure stabil kaldiktan
+  // ve son otomatik davranistan sonra yeterli bosluk olustuktan sonra baslar.
   if(!wifiActive && defaultFaceIsStable(now) && autoCooldownReady(now) && randomEventDue(now)) {
     enterMood(MOOD_RANDOM_EVENT);
     return;
@@ -3314,7 +3314,7 @@ void handleTouch() {
                     config.wifiTapCount, config.wifiTapWindowSec, wifiActive ? "kapaniyor" : "aciliyor");
       tapCount = 0;
       // WiFi gesture tetiklendiginde pil bildirimini de "yeni" olarak isaretle ki
-      // hemen sonra 5 tap throttle'i nedeniyle bypass olmasın ama gereksiz cakismayi onler.
+      // hemen sonra 5 tap throttle'i nedeniyle bypass olmasin ama gereksiz cakismayi onler.
       lastBatteryTapNotifyAt = now;
       if(wifiActive) stopWiFiAP(); else startWiFiAP();
       // WiFi'yi acan son tap ayni zamanda poke/petting olarak islenmesin.
@@ -3325,7 +3325,7 @@ void handleTouch() {
       int recentBatteryTaps = countRecentTaps(now, batteryWindowMs);
       // lastBatteryTapNotifyAt=0 baslangicta throttle kosulu
       // (now > batteryWindowMs + BATTERY_NOTIFICATION_DURATION_MS) olarak kalip
-      // ilk 10 saniye gesture'i bloklamasını engelliyoruz: 0 ise her zaman gec.
+      // ilk 10 saniye gesture'i bloklamasini engelliyoruz: 0 ise her zaman gec.
       bool throttleClear = (lastBatteryTapNotifyAt == 0) ||
                            (now - lastBatteryTapNotifyAt > (batteryWindowMs + BATTERY_NOTIFICATION_DURATION_MS));
       if(recentBatteryTaps >= config.batteryTapCount && throttleClear) {
@@ -3337,7 +3337,7 @@ void handleTouch() {
         pendingBatteryTriggerAt = now + BATTERY_GESTURE_SETTLE_MS;
       } else if(pendingBatteryGesture) {
         // Pil esigi henuz dolmadi ama bekleyen bir gesture var: yeni tap geldi,
-        // tetigi son tap+settle'a guncelle ki kullanici hala tap'liyorsa erken patlamasın.
+        // tetigi son tap+settle'a guncelle ki kullanici hala tap'liyorsa erken patlamasin.
         pendingBatteryTriggerAt = now + BATTERY_GESTURE_SETTLE_MS;
       }
     }
@@ -3800,7 +3800,7 @@ void startWiFiAP() {
                 ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 
   // AP arayuzu icin yalnizca AP modunu ac. Eski WIFI_AP_STA yolu gereksiz STA
-  // bufferlari ayiriyor ve kayitli ağa baglanmaya calisirken AP kanalini
+  // bufferlari ayiriyor ve kayitli aga baglanmaya calisirken AP kanalini
   // degistirebiliyordu. STA ancak kullanici arayuzden Baglan'a bastiginda acilir.
   WiFi.persistent(false);
   WiFi.mode(WIFI_OFF);
@@ -4334,8 +4334,8 @@ void handleUploadComplete() {
   lastWebActivityTime = millis();
 
   // Tmp dosyayi dogrula, gecersizse sil; gecerliyse atomik rename ile
-  // final isime al. Eski yuz dosyasi rename anına kadar dokunulmamis kaliyor;
-  // bu rename overwrite yaptıgından eski dosya icerigi bozulmaz, atomik degisir.
+  // final isime al. Eski yuz dosyasi rename anina kadar dokunulmamis kaliyor;
+  // bu rename overwrite yaptigindan eski dosya icerigi bozulmaz, atomik degisir.
   if(uploadHadBinExtension && lastUploadFaceName.length() > 0) {
     if(validateFaceFileAtPath(UPLOAD_TMP_PATH)) {
       String finalPath = "/faces/" + lastUploadFaceName + ".bin";
@@ -4882,7 +4882,7 @@ void handleApiWifiConnect() {
   saveConfig();
 
   // AP'yi kapatmadan STA'yi ekle. AP acilisinda AP_STA kullanmiyoruz; bu mod
-  // yalnizca kullanici gercekten bir ağa baglanmak istediginde gerekli.
+  // yalnizca kullanici gercekten bir aga baglanmak istediginde gerekli.
   WiFi.mode(WIFI_AP_STA);
   WiFi.begin(config.wifiSSID.c_str(), config.wifiPassword.c_str());
   server.send(200, "text/plain", "ok");
@@ -5064,7 +5064,7 @@ bool triggerAccelReaction(String* list, int count,
 }
 
 // INT pinleri floating/polarite/latch yuzunden firtina yaptiginda kullanilan
-// guvenli yazilimsal fallback. MMA8452Q hâlâ I2C uzerinden okunur; sadece INT
+// guvenli yazilimsal fallback. MMA8452Q hala I2C uzerinden okunur; sadece INT
 // hatlarina guvenmeyiz. Sallama algisi icin iki sinyali beraber kullanir:
 // 1) |g|-1 dinamik buyukluk, 2) ardisik vektor farki. Bu, yatay sallamada
 // toplam |g| 1'e yakin kalsa bile hareketi yakalamaya yardim eder.
@@ -5148,7 +5148,7 @@ void handleAccelPollingFallback() {
 void handleAccelEvents() {
   unsigned long now = millis();
 
-  // INT hatlari firtina nedeniyle devreden alindiysa sensörü kapatma;
+  // INT hatlari firtina nedeniyle devreden alindiysa sensoru kapatma;
   // yazilimsal polling fallback ile sallama tepkilerini uretmeye devam et.
   if(accelInterruptsSuspended) {
     handleAccelPollingFallback();
@@ -5712,7 +5712,7 @@ void setup() {
 
   // ivmeolcer — config yukle baslat ki hassasiyet degerleri hazir olsun
 
-  // WebServer handler'larini bir kez burada baglıyoruz. Eskiden startWiFiAP
+  // WebServer handler'larini bir kez burada bagliyoruz. Eskiden startWiFiAP
   // her cagrildiginda re-register oluyordu, .on() handler'lari stack ettigi icin
   // her toggle sonrasi /api/* istekleri kat kat handler tetikliyordu.
   // server.begin()/stop() handler'lari korur, sadece dinleme durumunu degistirir.
