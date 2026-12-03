@@ -1,8 +1,9 @@
-#include <math.h>
-#include <HTTPClient.h>
 #pragma once
 #include <WiFi.h>
 #include <LittleFS.h>
+#include <sys/time.h>
+#include <math.h>
+#include <HTTPClient.h>
 #include <Arduino.h>
 #include <Wire.h>
 #include <U8g2lib.h>
@@ -13,18 +14,20 @@
 #include <SD_MMC.h>
 #include <time.h>
 
+// --- Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502 CO5300) Pin Config ---
+// Verify against Waveshare 2.06" Wiki pin_config.h when hardware arrives
 #define LCD_CS    12
 #define LCD_SCK   11
 #define LCD_D0    4
 #define LCD_D1    5
 #define LCD_D2    6
 #define LCD_D3    7
-#define LCD_RST   -1
+#define LCD_RST   8
 
 #define I2C_SDA   15
 #define I2C_SCL   14
-#define TP_INT    21
-#define FT3168_ADDR 0x38
+#define TP_INT    38
+#define FT3168_ADDR  0x38
 #define TCA9554_ADDR 0x20
 #define AXP2101_ADDR 0x34
 #define ES8311_ADDR  0x18
@@ -32,20 +35,21 @@
 #define I2S_MCLK  16
 #define I2S_BCLK  9
 #define I2S_LRCK  45
-#define I2S_DOUT  8
+#define I2S_DOUT  40
 #define I2S_DIN   10
 
 #define SD_CLK    2
 #define SD_CMD    1
 #define SD_D0     3
 
-#define PIN_TOUCH 21
+#define PIN_TOUCH 38
 #define PIN_BAT   4
 #define SCALE_2G  0
 #define ODR_50    0
 
+// 410x502 CO5300 QSPI AMOLED (22px standard CO5300 X-offset)
 static Arduino_DataBus *amoled_bus = new Arduino_ESP32QSPI(LCD_CS, LCD_SCK, LCD_D0, LCD_D1, LCD_D2, LCD_D3);
-static Arduino_GFX *gfx = new Arduino_SH8601(amoled_bus, LCD_RST, 0, false, 368, 448);
+static Arduino_GFX *gfx = new Arduino_CO5300(amoled_bus, LCD_RST, 0, false, 410, 502, 22, 0, 0, 0);
 
 static SensorQMI8658 qmi;
 static IMUdata accData;
@@ -58,23 +62,51 @@ static uint16_t bgColor = 0x0000;
 static String mochiBgHex = "#000000";
 static uint16_t *wallpaperBuf = nullptr;
 static bool wallpaperActive = false;
+
 static uint8_t amoledBrightness = 220;
 static bool autoReactiveTheme = true;
 static bool sdCardReady = false;
-
 static bool soundMuted = false;
 static String cachedWeatherText = "";
 static unsigned long lastWeatherFetchMs = 0;
 
+enum MochiAppMode {
+    APP_AVATAR = 0,
+    APP_MENU = 1,
+    APP_CLOCK = 2,
+    APP_ORACLE = 3,
+    APP_PONG = 4,
+    APP_MATRIX = 5,
+    APP_LEVEL = 6,
+    APP_BREATHE = 7,
+    APP_PIANO = 8
+};
+static MochiAppMode activeAppMode = APP_AVATAR;
+static bool ultraNightMode = false;
+static bool ultraNightManual = false;
+static bool ultraSirenActive = false;
 
 static bool clockModeActive = false;
-
 static bool oracleModeActive = false;
 static String oracleAnswer = "SHAKE ME";
 static unsigned long lastInteractionMs = 0;
 static bool screenSleeping = false;
 static unsigned long lastUserSpeechMs = 0;
 static bool pendingOfflineReply = false;
+
+static uint32_t mochiXp = 0;
+static uint16_t mochiLevel = 1;
+static bool pongModeActive = false;
+static uint16_t pongHighScore = 0;
+static float pongBallX = 205, pongBallY = 140, pongVx = 4.0f, pongVy = 4.2f;
+static int pongScore = 0;
+
+static bool flashlightActive = false;
+static bool sosBeaconActive = false;
+
+static int16_t *voiceRecBuf = nullptr;
+static const size_t VOICE_MAX_SAMPLES = 16000 * 3;
+static size_t voiceRecLen = 0;
 
 static bool pomodoroRunning = false;
 static unsigned long pomodoroStartMs = 0;
@@ -86,10 +118,14 @@ static volatile int swipeEvent = 0;
 
 static String tsVpsIp = "";
 static uint16_t tsVpsPort = 4210;
-static uint16_t lineBuf[448];
+static uint16_t lineBuf[410];
 
 static volatile int aiMouthLevel = 0;
 static volatile unsigned long lastTalkMs = 0;
+static int pianoActiveKey = -1;
+static unsigned long pianoKeyMs = 0;
+
+static void pollPhysicalSideButtons();
 
 static void setAiMouthLevel(int lvl) {
     aiMouthLevel = constrain(lvl, 0, 100);
@@ -141,6 +177,13 @@ static void setMochiColorHex(String hex) {
     mochiPrefs.end();
 }
 
+static void loadMochiColor() {
+    mochiPrefs.begin("mochi_ui", true);
+    mochiHexColor = mochiPrefs.getString("color", "#00ffff");
+    autoReactiveTheme = mochiPrefs.getBool("auto", true);
+    mochiPrefs.end();
+    mochiColor = hexToRgb565(mochiHexColor);
+}
 
 static void setMochiBgHex(String hex) {
     if (!hex.startsWith("#")) hex = "#" + hex;
@@ -155,7 +198,7 @@ static void setMochiBgHex(String hex) {
 }
 
 static bool loadWallpaperFromFile() {
-    const size_t wpBytes = 448UL * 368UL * 2UL;
+    const size_t wpBytes = 410UL * 502UL * 2UL;
     if (!wallpaperBuf) {
         wallpaperBuf = (uint16_t *)ps_malloc(wpBytes);
     }
@@ -184,17 +227,7 @@ static void loadMochiBg() {
     bool wpWanted = mochiPrefs.getBool("wp_on", false);
     mochiPrefs.end();
     bgColor = hexToRgb565(mochiBgHex);
-    if (wpWanted) {
-        loadWallpaperFromFile();
-    }
-}
-
-static void loadMochiColor() {
-    mochiPrefs.begin("mochi_ui", true);
-    mochiHexColor = mochiPrefs.getString("color", "#00ffff");
-    autoReactiveTheme = mochiPrefs.getBool("auto", true);
-    mochiPrefs.end();
-    mochiColor = hexToRgb565(mochiHexColor);
+    if (wpWanted) loadWallpaperFromFile();
 }
 
 static void loadTailscaleConfig() {
@@ -261,7 +294,6 @@ static void initAudioHardware() {
     audioI2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
-
 static void playMochiChirp(int f1, int f2, int msEach = 55) {
     if (soundMuted) return;
     int freqs[2] = {f1, f2};
@@ -284,6 +316,45 @@ static void playMochiChirp(int f1, int f2, int msEach = 55) {
     }
 }
 
+static void playSingleTone(int freq, int msDur = 60) {
+    if (soundMuted || freq <= 0) return;
+    const int sr = 16000;
+    int samples = (sr * msDur) / 1000;
+    int period = sr / freq;
+    int16_t buf[256];
+    int rem = samples;
+    while (rem > 0) {
+        int chunk = min(rem, 256);
+            for (int i = 0; i < chunk; i++) {
+                int pos = (samples - rem + i) % period;
+                buf[i] = (pos < period / 2) ? 4500 : -4500;
+            }
+            audioI2s.write((uint8_t *)buf, chunk * 2);
+            rem -= chunk;
+        }
+    }
+}
+
+static void loadMochiStats() {
+    mochiPrefs.begin("mochi_stats", true);
+    mochiXp = mochiPrefs.getUInt("xp", 0);
+    mochiLevel = max((uint16_t)1, (uint16_t)(1 + (mochiXp / 100)));
+    pongHighScore = mochiPrefs.getUShort("pong_hi", 0);
+    mochiPrefs.end();
+}
+
+static void addMochiXp(uint16_t pts) {
+    mochiXp += pts;
+    uint16_t newLvl = 1 + (mochiXp / 100);
+    if (newLvl > mochiLevel) {
+        mochiLevel = newLvl;
+        playMochiChirp(1046, 1568, 70);
+    }
+    mochiPrefs.begin("mochi_stats", false);
+    mochiPrefs.putUInt("xp", mochiXp);
+    mochiPrefs.end();
+}
+
 static uint16_t getActiveThemeColor() {
     if (!autoReactiveTheme) return mochiColor;
     if (voiceListeningNow) return 0xF81F;
@@ -298,22 +369,23 @@ static uint16_t getActiveThemeColor() {
 
 static void drawAiAvatarOverlay(uint16_t activeColor) {
     if (voiceListeningNow) {
-        gfx->drawRoundRect(14, 14, 420, 340, 28, 0xF81F);
-        gfx->drawRoundRect(16, 16, 416, 336, 26, 0xF81F);
+        gfx->drawRoundRect(12, 12, 386, 478, 36, 0xF81F);
+        gfx->drawRoundRect(15, 15, 380, 472, 33, 0xF81F);
     }
     if (aiMouthLevel <= 2 || (millis() - lastTalkMs > 450)) return;
 
     if (wallpaperActive && wallpaperBuf) {
-        for (int myRow = 210; myRow < 340; myRow++) {
-            gfx->draw16bitRGBBitmap(100, myRow, wallpaperBuf + (myRow * 448) + 100, 248, 1);
+        for (int myRow = 310; myRow < 445; myRow++) {
+            gfx->draw16bitRGBBitmap(85, myRow, wallpaperBuf + (myRow * 410) + 85, 240, 1);
         }
     } else {
-        gfx->fillRect(100, 210, 248, 130, bgColor);
+        gfx->fillRect(85, 310, 240, 135, bgColor);
     }
-    int mouthW = 68 + (aiMouthLevel * 116) / 100;
+
+    int mouthW = 68 + (aiMouthLevel * 112) / 100;
     int mouthH = 14 + (aiMouthLevel * 76) / 100;
-    int mx = (448 - mouthW) / 2;
-    int my = 275 - (mouthH / 2);
+    int mx = (410 - mouthW) / 2;
+    int my = 378 - (mouthH / 2);
     int rad = mouthH / 2;
 
     gfx->fillRoundRect(mx - 8, my - 8, mouthW + 16, mouthH + 16, rad + 8, dimRgb565(activeColor, 2));
@@ -326,10 +398,60 @@ static void drawAiAvatarOverlay(uint16_t activeColor) {
     }
 }
 
+static void playR2D2ReplySequence() {
+    int notes[][2] = {{980, 1420}, {1650, 1120}, {760, 1340}, {1520, 1880}};
+    for (int i = 0; i < 4; i++) {
+        setAiMouthLevel(55 + (i % 2) * 35);
+        drawAiAvatarOverlay(getActiveThemeColor());
+        playMochiChirp(notes[i][0], notes[i][1], 55);
+        delay(25);
+    }
+    setAiMouthLevel(0);
+}
+
+static void playRecordedVoiceMimic() {
+    if (!voiceRecBuf || voiceRecLen < 1600) {
+        playR2D2ReplySequence();
+        return;
+    }
+    const size_t chunk = 256;
+    int16_t outBuf[256];
+    size_t idx = 0;
+    while (idx + 320 < voiceRecLen) {
+        long sum = 0;
+        for (size_t i = 0; i < chunk; i++) {
+            int16_t s = voiceRecBuf[idx + (i * 5) / 4];
+            outBuf[i] = constrain((int)s * 2, -32000, 32000);
+            sum += abs(s);
+        }
+        int lvl = constrain((int)((sum / chunk) / 35), 10, 100);
+        setAiMouthLevel(lvl);
+        drawAiAvatarOverlay(getActiveThemeColor());
+        if (!soundMuted) {
+            audioI2s.write((uint8_t *)outBuf, chunk * 2);
+        } else {
+            delay(14);
+        }
+        idx += (chunk * 5) / 4;
+    }
+    setAiMouthLevel(0);
+    voiceRecLen = 0;
+    addMochiXp(10);
+}
+
+static void triggerOracleShake() {
+    const char *answers[] = {
+        "YES!", "NO WAY", "100%", "ASK LATER",
+        "DEFINITELY", "DOUBT IT", "MAYBE", "GO FOR IT"
+    };
+    oracleAnswer = answers[random(0, 8)];
+    playMochiChirp(740, 1480, 75);
+    lastInteractionMs = millis();
+}
 
 static void updateDeskWeather() {
     if (WiFi.status() != WL_CONNECTED) {
-        if (cachedWeatherText.length() == 0) cachedWeatherText = "OFFLINE DESK";
+        if (cachedWeatherText.length() == 0) cachedWeatherText = "OFFLINE";
         return;
     }
     if (lastWeatherFetchMs != 0 && (millis() - lastWeatherFetchMs < 900000UL)) return;
@@ -355,83 +477,21 @@ static void updateDeskWeather() {
         http.end();
     }
 }
-
-
-static void playR2D2ReplySequence() {
-    int notes[][2] = {{980, 1420}, {1650, 1120}, {760, 1340}, {1520, 1880}};
-    for (int i = 0; i < 4; i++) {
-        setAiMouthLevel(55 + (i % 2) * 35);
-        drawAiAvatarOverlay(getActiveThemeColor());
-        playMochiChirp(notes[i][0], notes[i][1], 55);
-        delay(25);
-    }
-    setAiMouthLevel(0);
-}
-
-static void triggerOracleShake() {
-    const char *answers[] = {
-        "YES!", "NO WAY", "100%", "ASK LATER",
-        "DEFINITELY", "DOUBT IT", "MAYBE", "GO FOR IT"
-    };
-    oracleAnswer = answers[random(0, 8)];
-    playMochiChirp(740, 1480, 75);
-    lastInteractionMs = millis();
-}
-
-static void drawOracleScreen(uint16_t activeColor) {
-    gfx->fillScreen(bgColor);
-    gfx->drawRoundRect(20, 20, 408, 328, 28, activeColor);
-    gfx->drawRoundRect(24, 24, 400, 320, 24, dimRgb565(activeColor, 1));
-
-    gfx->setTextColor(dimRgb565(activeColor, 1));
-    gfx->setTextSize(2);
-    gfx->setCursor(135, 65);
-    gfx->print("MOCHI ORACLE");
-
-    gfx->setTextColor(activeColor);
-    gfx->setTextSize(5);
-    int tx = max(36, 224 - ((int)oracleAnswer.length() * 15));
-    gfx->setCursor(tx, 165);
-    gfx->print(oracleAnswer);
-
-    gfx->setTextColor(dimRgb565(activeColor, 1));
-    gfx->setTextSize(2);
-    gfx->setCursor(110, 275);
-    gfx->print("SHAKE FOR ANSWER");
-}
-
-
-static bool ultraNightMode = false;
-static bool ultraNightManual = false;
-static bool ultraSirenActive = false;
-static uint32_t mochiXp = 0;
-static uint16_t mochiLevel = 1;
-
-static void addMochiXp(uint16_t pts) {
-    mochiXp += pts;
-    uint16_t newLvl = 1 + (mochiXp / 100);
-    if (newLvl > mochiLevel) {
-        mochiLevel = newLvl;
-        playMochiChirp(1046, 1568, 70);
-    }
-    mochiPrefs.begin("mochi_stats", false);
-    mochiPrefs.putUInt("xp", mochiXp);
-    mochiPrefs.end();
-}
-
 static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     updateDeskWeather();
     gfx->fillScreen(0x0000);
 
     struct tm timeinfo;
-    char timeStr[16] = "12:00";
+    char hrStr[8]   = "12";
+    char minStr[8]  = "00";
     char secStr[8]  = ":00";
     char dateStr[24] = "THU DEC 03";
     int sc = 0, shiftX = 0, shiftY = 0;
 
     time_t nowSec = time(nullptr);
     if (localtime_r(&nowSec, &timeinfo)) {
-        strftime(timeStr, sizeof(timeStr), "%I:%M", &timeinfo);
+        strftime(hrStr, sizeof(hrStr), "%I", &timeinfo);
+        strftime(minStr, sizeof(minStr), "%M", &timeinfo);
         strftime(secStr, sizeof(secStr), ":%S", &timeinfo);
         strftime(dateStr, sizeof(dateStr), "%a %b %d", &timeinfo);
         sc = timeinfo.tm_sec;
@@ -449,68 +509,65 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
     const uint16_t ULTRA_CARD   = 0x1082;
 
-    gfx->drawRoundRect(4 + shiftX, 4 + shiftY, 440, 360, 34, ULTRA_ORANGE);
-    gfx->drawRoundRect(8 + shiftX, 8 + shiftY, 432, 352, 30, ULTRA_DIM);
+    gfx->drawRoundRect(4 + shiftX, 4 + shiftY, 402, 494, 42, ULTRA_ORANGE);
+    gfx->drawRoundRect(8 + shiftX, 8 + shiftY, 394, 486, 38, ULTRA_DIM);
 
-    for (int x = 36; x <= 412; x += 16) {
-        bool major = ((x - 36) % 64 == 0);
-        gfx->drawFastVLine(x + shiftX, 10 + shiftY, major ? 7 : 4, major ? ULTRA_ORANGE : ULTRA_DIM);
-        gfx->drawFastVLine(x + shiftX, 351 + shiftY - (major ? 3 : 0), major ? 7 : 4, major ? ULTRA_ORANGE : ULTRA_DIM);
-    }
-
-    int topY = 24 + shiftY;
-    gfx->fillRoundRect(20 + shiftX, topY, 152, 64, 14, ULTRA_CARD);
-    gfx->drawRoundRect(20 + shiftX, topY, 152, 64, 14, ULTRA_DIM);
+    int topY = 26 + shiftY;
+    gfx->fillRoundRect(18 + shiftX, topY, 142, 68, 16, ULTRA_CARD);
+    gfx->drawRoundRect(18 + shiftX, topY, 142, 68, 16, ULTRA_DIM);
     gfx->setTextColor(ULTRA_ORANGE);
     gfx->setTextSize(2);
-    gfx->setCursor(32 + shiftX, topY + 10);
+    gfx->setCursor(28 + shiftX, topY + 12);
     gfx->print(dateStr);
     gfx->setTextColor(ULTRA_TEXT);
-    gfx->setCursor(32 + shiftX, topY + 36);
-    gfx->print(cachedWeatherText.length() > 0 ? cachedWeatherText.substring(0, 10) : "OFFLINE");
+    gfx->setCursor(28 + shiftX, topY + 38);
+    gfx->print(cachedWeatherText.length() > 0 ? cachedWeatherText.substring(0, 9) : "OFFLINE");
 
-    gfx->fillRoundRect(180 + shiftX, topY, 116, 64, 14, ULTRA_CARD);
-    gfx->drawRoundRect(180 + shiftX, topY, 116, 64, 14, ULTRA_ORANGE);
+    gfx->fillRoundRect(168 + shiftX, topY, 102, 68, 16, ULTRA_CARD);
+    gfx->drawRoundRect(168 + shiftX, topY, 102, 68, 16, ULTRA_ORANGE);
     gfx->setTextColor(ULTRA_ORANGE);
     gfx->setTextSize(1);
-    gfx->setCursor(204 + shiftX, topY + 10);
-    gfx->print("MOCHI LVL");
+    gfx->setCursor(192 + shiftX, topY + 12);
+    gfx->print("MOCHI LV");
     gfx->setTextColor(ULTRA_TEXT);
     gfx->setTextSize(3);
-    gfx->setCursor(206 + shiftX, topY + 28);
+    gfx->setCursor(196 + shiftX, topY + 30);
     gfx->printf("%u", mochiLevel);
 
     int bat = getAxpBatteryPercent();
     int dispBat = (bat >= 0) ? bat : 100;
     uint16_t batCol = isAxpCharging() ? (ultraNightMode ? 0xF800 : 0x07E0) : (dispBat < 20 ? 0xF800 : ULTRA_ORANGE);
-    gfx->fillRoundRect(304 + shiftX, topY, 124, 64, 14, ULTRA_CARD);
-    gfx->drawRoundRect(304 + shiftX, topY, 124, 64, 14, batCol);
+    gfx->fillRoundRect(278 + shiftX, topY, 114, 68, 16, ULTRA_CARD);
+    gfx->drawRoundRect(278 + shiftX, topY, 114, 68, 16, batCol);
     gfx->setTextColor(batCol);
     gfx->setTextSize(1);
-    gfx->setCursor(326 + shiftX, topY + 10);
+    gfx->setCursor(298 + shiftX, topY + 12);
     gfx->print(isAxpCharging() ? "CHARGING" : "BATTERY");
     gfx->setTextColor(ULTRA_TEXT);
     gfx->setTextSize(3);
-    gfx->setCursor(326 + shiftX, topY + 28);
+    gfx->setCursor(298 + shiftX, topY + 30);
     gfx->printf("%d%%", dispBat);
 
     gfx->setTextColor(ULTRA_TEXT);
-    gfx->setTextSize(9);
-    gfx->setCursor(38 + shiftX, 112 + shiftY);
-    gfx->print(timeStr);
+    gfx->setTextSize(11);
+    gfx->setCursor(65 + shiftX, 116 + shiftY);
+    gfx->print(hrStr);
 
     gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setCursor(65 + shiftX, 218 + shiftY);
+    gfx->print(minStr);
+
     gfx->setTextSize(3);
-    gfx->setCursor(356 + shiftX, 152 + shiftY);
+    gfx->setCursor(255 + shiftX, 272 + shiftY);
     gfx->print(secStr);
 
-    gfx->drawRoundRect(24 + shiftX, 196 + shiftY, 400, 12, 6, ULTRA_DIM);
-    int secFill = max(6, (396 * sc) / 59);
-    gfx->fillRoundRect(26 + shiftX, 198 + shiftY, secFill, 8, 4, ULTRA_ORANGE);
+    gfx->drawRoundRect(22 + shiftX, 326 + shiftY, 366, 14, 7, ULTRA_DIM);
+    int secFill = max(6, (362 * sc) / 59);
+    gfx->fillRoundRect(24 + shiftX, 328 + shiftY, secFill, 10, 5, ULTRA_ORANGE);
 
-    int botY = 222 + shiftY;
-    gfx->fillRoundRect(20 + shiftX, botY, 408, 112, 18, ULTRA_CARD);
-    gfx->drawRoundRect(20 + shiftX, botY, 408, 112, 18, pomodoroRunning ? ULTRA_ORANGE : ULTRA_DIM);
+    int botY = 356 + shiftY;
+    gfx->fillRoundRect(18 + shiftX, botY, 374, 120, 20, ULTRA_CARD);
+    gfx->drawRoundRect(18 + shiftX, botY, 374, 120, 20, pomodoroRunning ? ULTRA_ORANGE : ULTRA_DIM);
 
     unsigned long elapsed = pomodoroRunning ? (millis() - pomodoroStartMs) : 0;
     if (elapsed >= POMODORO_DURATION_MS) {
@@ -522,42 +579,337 @@ static void drawDeskClockAndPomodoro(uint16_t activeColor) {
 
     gfx->setTextColor(ULTRA_ORANGE);
     gfx->setTextSize(2);
-    gfx->setCursor(38 + shiftX, botY + 14);
+    gfx->setCursor(36 + shiftX, botY + 16);
     if (pomodoroRunning) {
         unsigned long remSec = (POMODORO_DURATION_MS - elapsed) / 1000;
-        gfx->printf("FOCUS CHRONOGRAPH   %02lu:%02lu", remSec / 60, remSec % 60);
+        gfx->printf("FOCUS CHRONO   %02lu:%02lu", remSec / 60, remSec % 60);
     } else {
-        gfx->print("25M FOCUS TIMER  •  TAP TO START");
+        gfx->print("25M FOCUS • TAP TO START");
     }
 
-    gfx->drawRoundRect(38 + shiftX, botY + 48, 372, 42, 12, ULTRA_ORANGE);
-    int fillW = pomodoroRunning ? (int)((364ULL * elapsed) / POMODORO_DURATION_MS) : 0;
+    gfx->drawRoundRect(36 + shiftX, botY + 54, 338, 44, 14, ULTRA_ORANGE);
+    int fillW = pomodoroRunning ? (int)((330ULL * elapsed) / POMODORO_DURATION_MS) : 0;
     if (fillW > 8) {
-        gfx->fillRoundRect(42 + shiftX, botY + 52, fillW, 34, 9, ULTRA_ORANGE);
+        gfx->fillRoundRect(40 + shiftX, botY + 58, fillW, 36, 10, ULTRA_ORANGE);
     }
 }
 
+static void drawOracleScreen(uint16_t activeColor) {
+    gfx->fillScreen(bgColor);
+    gfx->drawRoundRect(18, 18, 374, 466, 36, activeColor);
+    gfx->drawRoundRect(22, 22, 366, 458, 32, dimRgb565(activeColor, 1));
 
+    gfx->setTextColor(dimRgb565(activeColor, 1));
+    gfx->setTextSize(2);
+    gfx->setCursor(118, 85);
+    gfx->print("MOCHI ORACLE");
 
+    gfx->setTextColor(activeColor);
+    gfx->setTextSize(5);
+    int tx = max(32, 205 - ((int)oracleAnswer.length() * 15));
+    gfx->setCursor(tx, 225);
+    gfx->print(oracleAnswer);
 
-static bool flashlightActive = false;
-static bool sosBeaconActive = false;
-static bool pongModeActive = false;
+    gfx->setTextColor(dimRgb565(activeColor, 1));
+    gfx->setTextSize(2);
+    gfx->setCursor(98, 390);
+    gfx->print("SHAKE FOR ANSWER");
+}
+static void drawNeonPong(uint16_t activeColor) {
+    gfx->fillScreen(0x0000);
+    gfx->drawRoundRect(8, 8, 394, 486, 28, dimRgb565(activeColor, 2));
 
-enum MochiAppMode {
-    APP_AVATAR = 0,
-    APP_MENU = 1,
-    APP_CLOCK = 2,
-    APP_ORACLE = 3,
-    APP_PONG = 4,
-    APP_MATRIX = 5,
-    APP_LEVEL = 6,
-    APP_BREATHE = 7,
-    APP_PIANO = 8
-};
-static MochiAppMode activeAppMode = APP_AVATAR;
+    int paddleW = 90;
+    int paddleX = constrain(205 + (int)(accData.x * 240.0f) - (paddleW / 2), 14, 396 - paddleW);
 
-static void pollPhysicalSideButtons();
+    pongBallX += pongVx;
+    pongBallY += pongVy;
+
+    if (pongBallX <= 18 || pongBallX >= 392) {
+        pongVx = -pongVx;
+        playMochiChirp(620, 0, 18);
+    }
+    if (pongBallY <= 46) {
+        pongVy = -pongVy;
+        playMochiChirp(740, 0, 18);
+    }
+    if (pongVy > 0 && pongBallY >= 452 && pongBallY <= 468 && pongBallX >= paddleX - 8 && pongBallX <= paddleX + paddleW + 8) {
+        pongVy = -fabs(pongVy) * 1.04f;
+        pongVx += ((pongBallX - (paddleX + paddleW / 2)) * 0.06f);
+        pongScore++;
+        playMochiChirp(980, 1320, 25);
+        if (pongScore > pongHighScore) {
+            pongHighScore = pongScore;
+            mochiPrefs.begin("mochi_stats", false);
+            mochiPrefs.putUShort("pong_hi", pongHighScore);
+            mochiPrefs.end();
+        }
+    }
+    if (pongBallY > 492) {
+        addMochiXp(pongScore * 5);
+        pongScore = 0;
+        pongBallX = 205; pongBallY = 140;
+        pongVx = 4.0f; pongVy = 4.2f;
+        playMochiChirp(420, 260, 70);
+    }
+
+    gfx->setTextColor(activeColor);
+    gfx->setTextSize(2);
+    gfx->setCursor(24, 18);
+    gfx->printf("SCORE:%d   HI:%d", pongScore, pongHighScore);
+
+    gfx->fillRoundRect(paddleX, 462, paddleW, 12, 6, activeColor);
+    gfx->fillCircle((int)pongBallX, (int)pongBallY, 8, activeColor);
+}
+
+static void drawMatrixRain(uint16_t activeColor) {
+    static int drops[25];
+    static bool initDrops = false;
+    if (!initDrops) {
+        initDrops = true;
+        for (int i = 0; i < 25; i++) drops[i] = random(0, 30);
+    }
+    gfx->fillScreen(0x0000);
+    gfx->setTextSize(2);
+    uint16_t trailColor = dimRgb565(activeColor, 1);
+    for (int col = 0; col < 25; col++) {
+        int x = col * 16 + 5;
+        int headY = drops[col] * 16;
+        for (int t = 0; t < 7; t++) {
+            int y = headY - (t * 16);
+            if (y >= 0 && y < 486) {
+                gfx->setTextColor(t == 0 ? 0xFFFF : (t < 3 ? activeColor : trailColor));
+                gfx->setCursor(x, y);
+                gfx->print((char)random(33, 126));
+            }
+        }
+        drops[col]++;
+        if (drops[col] * 16 > 560) drops[col] = random(-8, 0);
+    }
+}
+
+static void drawSpiritLevel(uint16_t activeColor) {
+    gfx->fillScreen(bgColor);
+    int cx = 205, cy = 250, r = 135;
+    gfx->drawCircle(cx, cy, r, activeColor);
+    gfx->drawCircle(cx, cy, 30, dimRgb565(activeColor, 1));
+    gfx->drawLine(cx - r, cy, cx + r, cy, dimRgb565(activeColor, 2));
+    gfx->drawLine(cx, cy - r, cx, cy + r, dimRgb565(activeColor, 2));
+
+    int bx = constrain(cx + (int)(accData.x * 160.0f), cx - r + 20, cx + r - 20);
+    int by = constrain(cy + (int)(accData.y * 160.0f), cy - r + 20, cy + r - 20);
+    bool flat = (fabs(accData.x) < 0.04f && fabs(accData.y) < 0.04f);
+
+    gfx->fillCircle(bx, by, 18, flat ? 0x07E0 : activeColor);
+    gfx->setTextColor(activeColor);
+    gfx->setTextSize(2);
+    gfx->setCursor(98, 32);
+    gfx->printf("X:%+.1f  Y:%+.1f", accData.x * 90.0f, accData.y * 90.0f);
+    gfx->setCursor(124, 442);
+    gfx->print(flat ? "LEVEL PERFECT!" : "SPIRIT LEVEL");
+}
+
+static void drawBreathingPacer(uint16_t activeColor) {
+    gfx->fillScreen(bgColor);
+    unsigned long phaseMs = millis() % 14000UL;
+    int radius = 40;
+    const char *label = "INHALE";
+    if (phaseMs < 4000UL) {
+        radius = 40 + (int)((phaseMs * 110UL) / 4000UL);
+        label = "INHALE";
+    } else if (phaseMs < 8000UL) {
+        radius = 150;
+        label = "HOLD";
+    } else {
+        unsigned long exMs = phaseMs - 8000UL;
+        radius = 150 - (int)((exMs * 110UL) / 6000UL);
+        label = "EXHALE";
+    }
+
+    gfx->fillCircle(205, 250, radius, dimRgb565(activeColor, 1));
+    gfx->drawCircle(205, 250, radius, activeColor);
+    gfx->drawCircle(205, 250, 152, dimRgb565(activeColor, 2));
+
+    gfx->setTextColor(0xFFFF);
+    gfx->setTextSize(3);
+    int tx = 205 - ((int)strlen(label) * 9);
+    gfx->setCursor(tx, 240);
+    gfx->print(label);
+}
+
+static void drawTouchPiano(uint16_t activeColor) {
+    gfx->fillScreen(0x0000);
+    const char *notes[] = {"C", "D", "E", "F", "G", "A", "B", "C5"};
+    int keyW = 46;
+    for (int i = 0; i < 8; i++) {
+        int kx = 12 + i * 49;
+        bool lit = (pianoActiveKey == i) && (millis() - pianoKeyMs < 220);
+        if (lit) {
+            gfx->fillRoundRect(kx, 64, keyW, 390, 10, activeColor);
+            gfx->setTextColor(0x0000);
+        } else {
+            gfx->drawRoundRect(kx, 64, keyW, 390, 10, activeColor);
+            gfx->setTextColor(activeColor);
+        }
+        gfx->setTextSize(2);
+        gfx->setCursor(kx + 14, 410);
+        gfx->print(notes[i]);
+    }
+    gfx->setTextColor(activeColor);
+    gfx->setTextSize(2);
+    gfx->setCursor(105, 24);
+    gfx->print("MOCHI SYNTH PIANO");
+}
+static void drawMainMenu(uint16_t activeColor) {
+    if (ultraSirenActive) {
+        bool phase = ((millis() / 280) % 2) == 0;
+        gfx->fillScreen(phase ? 0xF800 : 0xFA60);
+        gfx->fillRoundRect(55, 195, 300, 110, 24, 0x0000);
+        gfx->drawRoundRect(55, 195, 300, 110, 24, 0xFFFF);
+        gfx->setTextColor(0xFFFF);
+        gfx->setTextSize(3);
+        gfx->setCursor(96, 222);
+        gfx->print("ULTRA SIREN");
+        gfx->setTextSize(2);
+        gfx->setCursor(116, 265);
+        gfx->print("TAP TO STOP");
+        playMochiChirp(phase ? 1480 : 960, phase ? 1960 : 1180, 40);
+        return;
+    }
+
+    gfx->fillScreen(0x0000);
+
+    struct tm timeinfo;
+    char tStr[10] = "12:00";
+    time_t nowSec = time(nullptr);
+    if (localtime_r(&nowSec, &timeinfo)) {
+        strftime(tStr, sizeof(tStr), "%I:%M", &timeinfo);
+        if (!ultraNightManual) {
+            ultraNightMode = (timeinfo.tm_hour >= 23 || timeinfo.tm_hour < 7);
+        }
+    }
+
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_DIM    = ultraNightMode ? 0x4000 : 0x4120;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+    const uint16_t ULTRA_SUB    = ultraNightMode ? 0xA000 : 0xBDF7;
+
+    int headingOffset = (int)(accData.x * 80.0f);
+    for (int x = 16; x <= 388; x += 16) {
+        int shifted = x + (headingOffset % 16);
+        bool major = (((x - 16) + abs(headingOffset)) % 64 < 16);
+        gfx->drawFastVLine(shifted, 4, major ? 8 : 4, major ? ULTRA_ORANGE : ULTRA_DIM);
+    }
+
+    int crownY = map(amoledBrightness, 30, 255, 470, 52);
+    gfx->drawFastVLine(405, 52, 418, ULTRA_DIM);
+    gfx->fillRoundRect(402, crownY - 14, 6, 28, 3, ULTRA_ORANGE);
+
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(2);
+    gfx->setCursor(16, 18);
+    gfx->print(tStr);
+
+    gfx->fillRoundRect(116, 14, 174, 24, 12, 0x1082);
+    gfx->drawRoundRect(116, 14, 174, 24, 12, ULTRA_ORANGE);
+    gfx->setTextSize(1);
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setCursor(132, 22);
+    if (voiceVoxEnabled) {
+        gfx->print("● ACTION: VOX ACTIVE");
+    } else {
+        gfx->printf("ULTRA OS • LV %u %s", mochiLevel, ultraNightMode ? "[NIGHT]" : "");
+    }
+
+    int bat = getAxpBatteryPercent();
+    int dispBat = (bat >= 0) ? bat : 100;
+    gfx->drawRoundRect(344, 16, 46, 20, 5, ULTRA_SUB);
+    gfx->fillRect(390, 22, 3, 8, ULTRA_SUB);
+    int fillB = max(2, (40 * dispBat) / 100);
+    uint16_t batCol = isAxpCharging() ? (ultraNightMode ? 0xF800 : 0x07E0) : (dispBat < 20 ? 0xF800 : ULTRA_ORANGE);
+    gfx->fillRoundRect(347, 19, fillB, 14, 3, batCol);
+
+    gfx->fillRoundRect(16, 48, 120, 34, 17, flashlightActive ? ULTRA_TEXT : ULTRA_ORANGE);
+    gfx->setTextSize(2);
+    gfx->setTextColor(0x0000);
+    gfx->setCursor(44, 57);
+    gfx->print("TORCH");
+
+    gfx->fillRoundRect(144, 48, 120, 34, 17, 0x1082);
+    gfx->drawRoundRect(144, 48, 120, 34, 17, 0xF800);
+    gfx->setTextColor(0xF800);
+    gfx->setCursor(174, 57);
+    gfx->print("SIREN");
+
+    gfx->fillRoundRect(272, 48, 120, 34, 17, 0x1082);
+    gfx->drawRoundRect(272, 48, 120, 34, 17, soundMuted ? 0xF800 : ULTRA_ORANGE);
+    gfx->setTextColor(soundMuted ? 0xF800 : ULTRA_TEXT);
+    gfx->setCursor(300, 57);
+    gfx->print(soundMuted ? "MUTED" : "SOUND");
+
+    const char *labels[8] = {
+        "AVATAR", "CLOCK", "ORACLE", "PONG",
+        "MATRIX", "LEVEL", "BREATHE", "PIANO"
+    };
+
+    for (int i = 0; i < 8; i++) {
+        int col = i % 2;
+        int row = i / 2;
+        int bx = 16 + col * 192;
+        int by = 94 + row * 98;
+        int bw = 184, bh = 88;
+        int cx = bx + 44;
+        int cy = by + 44;
+
+        gfx->fillRoundRect(bx, by, bw, bh, 22, 0x1082);
+        gfx->drawRoundRect(bx, by, bw, bh, 22, ULTRA_ORANGE);
+        gfx->drawRoundRect(bx + 3, by + 3, bw - 6, bh - 6, 19, ULTRA_DIM);
+
+        if (i == 0) {
+            gfx->fillRoundRect(cx - 16, cy - 7, 11, 14, 4, ULTRA_ORANGE);
+            gfx->fillRoundRect(cx + 5, cy - 7, 11, 14, 4, ULTRA_ORANGE);
+        } else if (i == 1) {
+            gfx->drawRoundRect(cx - 16, cy - 14, 32, 28, 7, ULTRA_ORANGE);
+            gfx->setTextColor(ULTRA_TEXT); gfx->setTextSize(1);
+            gfx->setCursor(cx - 11, cy - 3); gfx->print("12:00");
+        } else if (i == 2) {
+            gfx->drawRoundRect(cx - 15, cy - 15, 30, 30, 8, ULTRA_ORANGE);
+            gfx->setTextColor(ULTRA_TEXT); gfx->setTextSize(2);
+            gfx->setCursor(cx - 5, cy - 7); gfx->print("8");
+        } else if (i == 3) {
+            gfx->fillRoundRect(cx - 14, cy + 10, 28, 4, 2, ULTRA_ORANGE);
+            gfx->fillCircle(cx + 5, cy - 7, 5, ULTRA_TEXT);
+        } else if (i == 4) {
+            gfx->drawFastVLine(cx - 10, cy - 14, 28, ULTRA_ORANGE);
+            gfx->drawFastVLine(cx, cy - 10, 26, ULTRA_TEXT);
+            gfx->drawFastVLine(cx + 10, cy - 16, 24, ULTRA_ORANGE);
+        } else if (i == 5) {
+            gfx->drawRoundRect(cx - 18, cy - 10, 36, 20, 6, ULTRA_DIM);
+            int bPos = constrain(cx + (int)(accData.x * 16.0f), cx - 12, cx + 12);
+            gfx->fillCircle(bPos, cy, 5, ULTRA_ORANGE);
+        } else if (i == 6) {
+            gfx->drawRoundRect(cx - 16, cy - 16, 32, 32, 10, ULTRA_ORANGE);
+            gfx->drawRoundRect(cx - 9, cy - 9, 18, 18, 6, ULTRA_TEXT);
+        } else if (i == 7) {
+            for (int k = -15; k <= 9; k += 8) {
+                gfx->drawRect(cx + k, cy - 12, 6, 24, ULTRA_ORANGE);
+            }
+        }
+
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setTextSize(2);
+        gfx->setCursor(bx + 80, by + 36);
+        gfx->print(labels[i]);
+    }
+}
+static void drawFlashlightScreen() {
+    if (sosBeaconActive) {
+        bool flashOn = ((millis() / 220) % 2) == 0;
+        gfx->fillScreen(flashOn ? 0xFFFF : 0xF800);
+    } else {
+        gfx->fillScreen(0xFFFF);
+    }
+}
 
 class MochiAMOLED : public U8G2_NULL {
   private:
@@ -573,11 +925,14 @@ class MochiAMOLED : public U8G2_NULL {
 
     void begin() {
         loadMochiColor();
-        loadMochiBg();
         loadTailscaleConfig();
+        loadMochiBg();
+        loadMochiStats();
+        voiceRecBuf = (int16_t *)ps_malloc(VOICE_MAX_SAMPLES * sizeof(int16_t));
+
         Wire.begin(I2C_SDA, I2C_SCL);
         gfx->begin();
-        gfx->setRotation(1);
+        gfx->setRotation(0);
         gfx->fillScreen(bgColor);
         pinMode(TP_INT, INPUT_PULLUP);
         pinMode(0, INPUT_PULLUP);
@@ -595,7 +950,7 @@ class MochiAMOLED : public U8G2_NULL {
     void sendBuffer() {
         pollPhysicalSideButtons();
         if (lastInteractionMs == 0) lastInteractionMs = millis();
-        // Auto-sleep after 5 min idle on battery (never sleeps while charging)
+
         if (!screenSleeping && !isAxpCharging() && (millis() - lastInteractionMs > 300000UL)) {
             screenSleeping = true;
             amoled_bus->beginWrite();
@@ -608,15 +963,19 @@ class MochiAMOLED : public U8G2_NULL {
         if (screenSleeping) return;
 
         uint16_t activeColor = getActiveThemeColor();
-        if (oracleModeActive) {
-            static unsigned long lastOracleDraw = 0;
-            if (millis() - lastOracleDraw > 250) {
-                lastOracleDraw = millis();
-                drawOracleScreen(activeColor);
+        if (flashlightActive) {
+            drawFlashlightScreen();
+            return;
+        }
+        if (activeAppMode == APP_MENU) {
+            static unsigned long lastMenuDraw = 0;
+            if (millis() - lastMenuDraw > 220) {
+                lastMenuDraw = millis();
+                drawMainMenu(activeColor);
             }
             return;
         }
-        if (clockModeActive) {
+        if (activeAppMode == APP_CLOCK || clockModeActive) {
             static unsigned long lastClockDraw = 0;
             if (millis() - lastClockDraw > 500) {
                 lastClockDraw = millis();
@@ -624,8 +983,52 @@ class MochiAMOLED : public U8G2_NULL {
             }
             return;
         }
+        if (activeAppMode == APP_ORACLE || oracleModeActive) {
+            static unsigned long lastOracleDraw = 0;
+            if (millis() - lastOracleDraw > 250) {
+                lastOracleDraw = millis();
+                drawOracleScreen(activeColor);
+            }
+            return;
+        }
+        if (activeAppMode == APP_PONG || pongModeActive) {
+            drawNeonPong(activeColor);
+            return;
+        }
+        if (activeAppMode == APP_MATRIX) {
+            static unsigned long lastMatDraw = 0;
+            if (millis() - lastMatDraw > 75) {
+                lastMatDraw = millis();
+                drawMatrixRain(activeColor);
+            }
+            return;
+        }
+        if (activeAppMode == APP_LEVEL) {
+            static unsigned long lastLvlDraw = 0;
+            if (millis() - lastLvlDraw > 60) {
+                lastLvlDraw = millis();
+                drawSpiritLevel(activeColor);
+            }
+            return;
+        }
+        if (activeAppMode == APP_BREATHE) {
+            static unsigned long lastBrDraw = 0;
+            if (millis() - lastBrDraw > 50) {
+                lastBrDraw = millis();
+                drawBreathingPacer(activeColor);
+            }
+            return;
+        }
+        if (activeAppMode == APP_PIANO) {
+            static unsigned long lastPnDraw = 0;
+            if (millis() - lastPnDraw > 60) {
+                lastPnDraw = millis();
+                drawTouchPiano(activeColor);
+            }
+            return;
+        }
 
-        const int offsetY = 8;
+        const int offsetY = 65;
         for (int y = 0; y < 64; y++) {
             uint8_t page = y >> 3;
             uint8_t bitMask = 1 << (y & 7);
@@ -633,33 +1036,28 @@ class MochiAMOLED : public U8G2_NULL {
             for (int x = 0; x < 128; x++) {
                 bool on = (tileBuf[(page * 128) + x] & bitMask) != 0;
                 uint16_t c = on ? activeColor : bgColor;
-                int w = (x & 1) ? 4 : 3;
-                for (int i = 0; i < w; i++) lineBuf[dstX++] = c;
+                int w = ((x % 5) == 0) ? 4 : 3;
+                for (int i = 0; i < w && dstX < 410; i++) lineBuf[dstX++] = c;
             }
-            int h = (y & 1) ? 6 : 5;
-            int yPos = offsetY + (y * 5) + (y >> 1);
+            int h = ((y % 3) == 0) ? 4 : 3;
+            int yPos = offsetY + (y * 3) + (y / 3);
             for (int row = 0; row < h; row++) {
                 int screenY = yPos + row;
                 if (wallpaperActive && wallpaperBuf) {
-                    uint16_t *wpRow = wallpaperBuf + (screenY * 448);
-                    static uint16_t compRow[448];
-                    for (int px = 0; px < 448; px++) {
+                    uint16_t *wpRow = wallpaperBuf + (screenY * 410);
+                    static uint16_t compRow[410];
+                    for (int px = 0; px < 410; px++) {
                         compRow[px] = (lineBuf[px] != bgColor) ? lineBuf[px] : wpRow[px];
                     }
-                    gfx->draw16bitRGBBitmap(0, screenY, compRow, 448, 1);
+                    gfx->draw16bitRGBBitmap(0, screenY, compRow, 410, 1);
                 } else {
-                    gfx->draw16bitRGBBitmap(0, screenY, lineBuf, 448, 1);
+                    gfx->draw16bitRGBBitmap(0, screenY, lineBuf, 410, 1);
                 }
             }
-        }
-        if (wallpaperActive && wallpaperBuf) {
-            gfx->draw16bitRGBBitmap(0, 0, wallpaperBuf, 448, 8);
-            gfx->draw16bitRGBBitmap(0, 360, wallpaperBuf + (360 * 448), 448, 8);
         }
         drawAiAvatarOverlay(activeColor);
     }
 };
-
 class WaveshareAccelShim {
   public:
     float cx = 0.0f, cy = 0.0f, cz = 1.0f;
@@ -695,7 +1093,7 @@ class WaveshareAccelShim {
                 static unsigned long lastShakeReact = 0;
                 if (millis() - lastShakeReact > 1200) {
                     lastShakeReact = millis();
-                    if (oracleModeActive) {
+                    if (activeAppMode == APP_ORACLE || oracleModeActive) {
                         triggerOracleShake();
                     } else {
                         playMochiChirp(1480, 620, 65);
@@ -710,6 +1108,7 @@ static inline int wsReadTouchAnalog() {
     static bool wasTouching = false;
     static int startX = 0, startY = 0, lastX = 0, lastY = 0;
     static uint8_t maxFingers = 0;
+    static unsigned long touchDownMs = 0;
     static unsigned long lastTapReleaseMs = 0;
 
     Wire.beginTransmission(FT3168_ADDR);
@@ -738,6 +1137,15 @@ static inline int wsReadTouchAnalog() {
             startX = lastX = tx;
             startY = lastY = ty;
             maxFingers = fingers;
+            touchDownMs = millis();
+
+            if (activeAppMode == APP_PIANO) {
+                int keyIdx = constrain((tx - 12) / 49, 0, 7);
+                const int scaleFreqs[8] = {262, 294, 330, 349, 392, 440, 494, 523};
+                pianoActiveKey = keyIdx;
+                pianoKeyMs = millis();
+                playSingleTone(scaleFreqs[keyIdx], 90);
+            }
         } else {
             lastX = tx;
             lastY = ty;
@@ -750,9 +1158,19 @@ static inline int wsReadTouchAnalog() {
         int dy = lastY - startY;
 
         if (maxFingers >= 2) {
-            voiceVoxEnabled = !voiceVoxEnabled;
-            voiceListeningNow = voiceVoxEnabled;
-            playMochiChirp(voiceVoxEnabled ? 980 : 520, voiceVoxEnabled ? 1320 : 380, 45);
+            if (millis() - touchDownMs > 750) {
+                flashlightActive = !flashlightActive;
+                sosBeaconActive = false;
+                amoled_bus->beginWrite();
+                amoled_bus->writeCommand(0x51);
+                amoled_bus->write(flashlightActive ? 255 : amoledBrightness);
+                amoled_bus->endWrite();
+                gfx->fillScreen(flashlightActive ? 0xFFFF : bgColor);
+            } else {
+                voiceVoxEnabled = !voiceVoxEnabled;
+                voiceListeningNow = voiceVoxEnabled;
+                playMochiChirp(voiceVoxEnabled ? 980 : 520, voiceVoxEnabled ? 1320 : 380, 45);
+            }
         } else if (abs(dx) > 65 && abs(dx) > abs(dy)) {
             swipeEvent = (dx > 0) ? 1 : -1;
             playMochiChirp(660, 880, 35);
@@ -772,18 +1190,56 @@ static inline int wsReadTouchAnalog() {
             }
             lastTapReleaseMs = now;
 
-            if (tapStreak == 2) {
-                clockModeActive = !clockModeActive;
-                oracleModeActive = false;
-                gfx->fillScreen(bgColor);
-            } else if (tapStreak >= 3) {
-                oracleModeActive = !oracleModeActive;
+            if (flashlightActive) {
+                sosBeaconActive = !sosBeaconActive;
+            } else if (tapStreak >= 2) {
+                activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
                 clockModeActive = false;
-                oracleAnswer = "SHAKE ME";
+                oracleModeActive = false;
+                pongModeActive = false;
                 gfx->fillScreen(bgColor);
-                playMochiChirp(880, 1320, 45);
+                playMochiChirp(880, 1200, 35);
                 tapStreak = 0;
-            } else if (clockModeActive) {
+            } else if (activeAppMode == APP_MENU) {
+                if (ultraSirenActive) {
+                    ultraSirenActive = false;
+                    gfx->fillScreen(0x0000);
+                } else {
+                    if (lastY < 42 && lastX >= 110 && lastX <= 295) {
+                        ultraNightManual = true;
+                        ultraNightMode = !ultraNightMode;
+                        playMochiChirp(740, 980, 30);
+                    } else if (lastY >= 44 && lastY <= 86) {
+                        if (lastX < 140) {
+                            flashlightActive = true;
+                            sosBeaconActive = false;
+                            amoled_bus->beginWrite();
+                            amoled_bus->writeCommand(0x51);
+                            amoled_bus->write(255);
+                            amoled_bus->endWrite();
+                            gfx->fillScreen(0xFFFF);
+                        } else if (lastX < 268) {
+                            ultraSirenActive = true;
+                        } else {
+                            soundMuted = !soundMuted;
+                            if (!soundMuted) playMochiChirp(880, 1200, 35);
+                        }
+                    } else if (lastY >= 90) {
+                        int col = (lastX >= 205) ? 1 : 0;
+                        int row = constrain((lastY - 94) / 98, 0, 3);
+                        int idx = row * 2 + col;
+                        MochiAppMode targets[8] = {
+                            APP_AVATAR, APP_CLOCK, APP_ORACLE, APP_PONG,
+                            APP_MATRIX, APP_LEVEL, APP_BREATHE, APP_PIANO
+                        };
+                        activeAppMode = targets[idx];
+                        if (activeAppMode == APP_ORACLE) oracleAnswer = "SHAKE ME";
+                        if (activeAppMode == APP_PONG) { pongScore = 0; pongBallX = 205; pongBallY = 140; }
+                        gfx->fillScreen(bgColor);
+                        playMochiChirp(740, 1180, 40);
+                    }
+                }
+            } else if (activeAppMode == APP_CLOCK || clockModeActive) {
                 pomodoroRunning = !pomodoroRunning;
                 if (pomodoroRunning) pomodoroStartMs = now;
             }
@@ -792,14 +1248,12 @@ static inline int wsReadTouchAnalog() {
     return 0;
 }
 
-// --- Physical Side Buttons: BOOT (GPIO 0) -> Main Menu, PWR (AXP2101) -> Voice VOX ---
 static void pollPhysicalSideButtons() {
     static bool lastBootState = HIGH;
     static unsigned long lastBtnMs = 0;
     unsigned long now = millis();
     if (now - lastBtnMs < 220) return;
 
-    // 1. BOOT button on GPIO 0 (Active LOW) -> Toggle Main Menu
     bool curBoot = digitalRead(0);
     if (lastBootState == HIGH && curBoot == LOW) {
         lastBtnMs = now;
@@ -831,7 +1285,6 @@ static void pollPhysicalSideButtons() {
     }
     lastBootState = curBoot;
 
-    // 2. PWR button short-press via AXP2101 IRQ status register 0x49 (bit 3 = POK short press)
     Wire.beginTransmission(AXP2101_ADDR);
     Wire.write(0x49);
     if (Wire.endTransmission(false) == 0) {
@@ -839,7 +1292,6 @@ static void pollPhysicalSideButtons() {
         if (Wire.available()) {
             uint8_t irq = Wire.read();
             if (irq & 0x08) {
-                // Clear AXP2101 IRQ flag
                 Wire.beginTransmission(AXP2101_ADDR);
                 Wire.write(0x49);
                 Wire.write(0x08);
