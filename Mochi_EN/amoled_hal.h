@@ -1644,15 +1644,7 @@ static inline int wsReadTouchAnalog() {
             if (flashlightActive) {
                 sosBeaconActive = !sosBeaconActive;
             } else if (tapStreak >= 2) {
-                if (activeAppMode == APP_VAULT && countMfaKeys() < 2) {
-            if (!mfaKeyButtonOk) {
-                mfaKeyButtonOk = true;
-                playMochiChirp(1046, 1568, 45);
-            }
-            lastBootState = curBoot;
-            return;
-        }
-        resetMfaKeys();
+                resetMfaKeys();
         activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
                 clockModeActive = false;
                 oracleModeActive = false;
@@ -1764,6 +1756,15 @@ static void pollPhysicalSideButtons() {
             amoled_bus->write(amoledBrightness);
             amoled_bus->endWrite();
         }
+        if (activeAppMode == APP_VAULT && countMfaKeys() < 2) {
+            if (!mfaKeyButtonOk) {
+                mfaKeyButtonOk = true;
+                playMochiChirp(1046, 1568, 45);
+            }
+            lastBootState = curBoot;
+            return;
+        }
+        resetMfaKeys();
         activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
         clockModeActive = false;
         oracleModeActive = false;
