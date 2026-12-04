@@ -1,4 +1,10 @@
 #pragma once
+#include <BLEDevice.h>
+#include <BLEUtils.h>
+#include <BLEServer.h>
+#include <BLE2902.h>
+#include <BLEHIDDevice.h>
+#include <HIDTypes.h>
 #include <WiFi.h>
 #include <LittleFS.h>
 #include <sys/time.h>
@@ -90,7 +96,8 @@ enum MochiAppMode {
     APP_COMPASS = 10,
     APP_FLAPPY = 11,
     APP_MEDID = 12,
-    APP_QR = 13
+    APP_QR = 13,
+    APP_PHONE = 14
 };
 static float compassHeading = 0.0f;
 static float waypointHeading = -1.0f;
@@ -1192,6 +1199,7 @@ class MochiAMOLED : public U8G2_NULL {
         pinMode(TP_INT, INPUT_PULLUP);
         pinMode(0, INPUT_PULLUP);
         initAudioHardware();
+        initUniversalBlePhoneRemote();
 
         SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0);
         if (SD_MMC.begin("/sdcard", true)) {
