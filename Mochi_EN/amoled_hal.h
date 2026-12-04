@@ -94,8 +94,13 @@ enum MochiAppMode {
     APP_MEDID = 12,
     APP_QR = 13,
     APP_PHONE = 14,
-    APP_VAULT = 15
+    APP_VAULT = 15,
+    APP_POCKET = 16
 };
+static bool pocketChimeEnabled = true;
+static int lastChimedQuarter = -1;
+static bool wasUpsideDownInPocket = false;
+
 static float compassHeading = 0.0f;
 static float waypointHeading = -1.0f;
 static float flappyY = 250.0f, flappyVel = 0.0f;
@@ -535,6 +540,101 @@ static void updateDeskWeather() {
         http.end();
     }
 }
+
+static void drawPocketWatchScreen() {
+    gfx->fillScreen(0x0000);
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_DIM    = ultraNightMode ? 0x4000 : 0x4120;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+
+    struct tm timeinfo;
+    int hr = 12, mn = 0, sc = 0;
+    char ampmStr[8] = "AM";
+    char dateStr[16] = "DEC 04";
+    time_t nowSec = time(nullptr);
+    if (localtime_r(&nowSec, &timeinfo)) {
+        hr = timeinfo.tm_hour % 12;
+        mn = timeinfo.tm_min;
+        sc = timeinfo.tm_sec;
+        strftime(ampmStr, sizeof(ampmStr), "%p", &timeinfo);
+        strftime(dateStr, sizeof(dateStr), "%b %d", &timeinfo);
+
+        // Quarter-hour railway pocket-watch chime (muted 11 PM - 7 AM)
+        int qtr = (timeinfo.tm_hour * 4) + (mn / 15);
+        if (pocketChimeEnabled && !ultraNightMode && (mn % 15 == 0) && sc < 2 && qtr != lastChimedQuarter) {
+            lastChimedQuarter = qtr;
+            if (mn == 0) {
+                playMochiChirp(659, 523, 120);
+                delay(40);
+                playMochiChirp(587, 392, 160);
+            } else {
+                playMochiChirp(659, 523, 95);
+            }
+        }
+    }
+
+    int cx = 205, cy = 248, r = 186;
+    // Pocket-watch crown loop at top (12 o'clock)
+    gfx->drawCircle(cx, cy - r - 18, 16, ULTRA_ORANGE);
+    gfx->fillRoundRect(cx - 10, cy - r - 8, 20, 12, 4, ULTRA_ORANGE);
+
+    // Double railroad outer bezel & 60-minute chapter ring
+    gfx->drawCircle(cx, cy, r, ULTRA_ORANGE);
+    gfx->drawCircle(cx, cy, r - 6, ULTRA_DIM);
+    gfx->drawCircle(cx, cy, r - 18, ULTRA_DIM);
+
+    for (int i = 0; i < 60; i++) {
+        float ang = (i * 6.0f - 90.0f) * 0.0174533f;
+        bool major = (i % 5 == 0);
+        int r1 = r - (major ? 18 : 11);
+        int r2 = r - 6;
+        gfx->drawLine(cx + cosf(ang) * r1, cy + sinf(ang) * r1, cx + cosf(ang) * r2, cy + sinf(ang) * r2, major ? ULTRA_TEXT : ULTRA_DIM);
+    }
+
+    // Bold Cardinal Numerals (12, 3, 6, 9)
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(3);
+    gfx->setCursor(cx - 16, cy - r + 26); gfx->print("12");
+    gfx->setCursor(cx + r - 40, cy - 10); gfx->print("3");
+    gfx->setCursor(cx - 8, cy + r - 46);  gfx->print("6");
+    gfx->setCursor(cx - r + 24, cy - 10); gfx->print("9");
+
+    // Top Sub-Dial: Power Reserve (Battery %) & Chime Status
+    int bat = getAxpBatteryPercent();
+    int dispBat = (bat >= 0) ? bat : 100;
+    gfx->drawCircle(cx, cy - 66, 36, ULTRA_DIM);
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(1);
+    gfx->setCursor(cx - 20, cy - 82);
+    gfx->print("RESERVE");
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(2);
+    gfx->setCursor(cx - 22, cy - 66);
+    gfx->printf("%d%%", dispBat);
+
+    // Bottom Sub-Dial: Date, AM/PM & Chime Indicator
+    gfx->drawCircle(cx, cy + 68, 38, ULTRA_DIM);
+    gfx->setTextColor(ULTRA_TEXT);
+    gfx->setTextSize(1);
+    gfx->setCursor(cx - 18, cy + 52);
+    gfx->print(dateStr);
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setCursor(cx - 24, cy + 68);
+    gfx->printf("%s %s", ampmStr, pocketChimeEnabled ? "CHM" : "SIL");
+
+    // Sweeping Pocket-Watch Hands
+    float hrAng  = (((hr % 12) + mn / 60.0f) * 30.0f - 90.0f) * 0.0174533f;
+    float minAng = ((mn + sc / 60.0f) * 6.0f - 90.0f) * 0.0174533f;
+    float secAng = (sc * 6.0f - 90.0f) * 0.0174533f;
+
+    gfx->drawLine(cx, cy, cx + cosf(hrAng) * 86, cy + sinf(hrAng) * 86, ULTRA_TEXT);
+    gfx->drawLine(cx + 1, cy, cx + 1 + cosf(hrAng) * 86, cy + sinf(hrAng) * 86, ULTRA_TEXT);
+    gfx->drawLine(cx, cy, cx + cosf(minAng) * 134, cy + sinf(minAng) * 134, ULTRA_TEXT);
+    gfx->drawLine(cx - cosf(secAng) * 26, cy - sinf(secAng) * 26, cx + cosf(secAng) * 154, cy + sinf(secAng) * 154, ULTRA_ORANGE);
+    gfx->fillCircle(cx, cy, 7, ULTRA_ORANGE);
+    gfx->fillCircle(cx, cy, 3, 0x0000);
+}
+
 static void drawDeskClockAndPomodoro(uint16_t activeColor) {
     updateDeskWeather();
     gfx->fillScreen(0x0000);
@@ -1351,6 +1451,11 @@ class MochiAMOLED : public U8G2_NULL {
             }
             return;
         }
+        if (activeAppMode == APP_POCKET) {
+            static unsigned long lastPktDraw = 0;
+            if (millis() - lastPktDraw > 250) { lastPktDraw = millis(); drawPocketWatchScreen(); }
+            return;
+        }
         if (activeAppMode == APP_CLOCK || clockModeActive) {
             static unsigned long lastClockDraw = 0;
             if (millis() - lastClockDraw > 500) {
@@ -1468,6 +1573,23 @@ class WaveshareAccelShim {
                     mochiPrefs.putUInt("steps", dailySteps);
                     mochiPrefs.end();
                 }
+            }
+
+            // Pull-From-Pocket Auto-Wake onto Railway Pocket-Watch Face
+            if (cy < -0.65f) {
+                wasUpsideDownInPocket = true;
+            } else if (wasUpsideDownInPocket && cy > 0.30f && screenSleeping) {
+                wasUpsideDownInPocket = false;
+                screenSleeping = false;
+                lastInteractionMs = now;
+                activeAppMode = APP_POCKET;
+                amoled_bus->beginWrite();
+                amoled_bus->writeCommand(0x51);
+                amoled_bus->write(amoledBrightness);
+                amoled_bus->endWrite();
+                gfx->fillScreen(0x0000);
+                if (pocketChimeEnabled) playMochiChirp(880, 1175, 35);
+                return;
             }
 
             // 2. Smart Raise-to-Wake: lifting wrist into viewing angle wakes onto Watch Face
@@ -1719,9 +1841,19 @@ static inline int wsReadTouchAnalog() {
                         playMochiChirp(740, 1180, 40);
                     }
                 }
+            } else if (activeAppMode == APP_POCKET) {
+                pocketChimeEnabled = !pocketChimeEnabled;
+                playMochiChirp(pocketChimeEnabled ? 880 : 440, pocketChimeEnabled ? 1175 : 330, 40);
             } else if (activeAppMode == APP_CLOCK || clockModeActive) {
-                pomodoroRunning = !pomodoroRunning;
-                if (pomodoroRunning) pomodoroStartMs = now;
+                if (lastY < 340) {
+                    activeAppMode = APP_POCKET;
+                    clockModeActive = false;
+                    gfx->fillScreen(0x0000);
+                    playMochiChirp(880, 1175, 35);
+                } else {
+                    pomodoroRunning = !pomodoroRunning;
+                    if (pomodoroRunning) pomodoroStartMs = now;
+                }
             }
         }
     }
