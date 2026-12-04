@@ -100,6 +100,7 @@ enum MochiAppMode {
 static bool pocketChimeEnabled = true;
 static int lastChimedQuarter = -1;
 static bool wasUpsideDownInPocket = false;
+static bool hunterLidOpen = false;
 
 static float compassHeading = 0.0f;
 static float waypointHeading = -1.0f;
@@ -574,6 +575,48 @@ static void drawPocketWatchScreen() {
     }
 
     int cx = 205, cy = 248, r = 186;
+    // Interactive Hinged Hunter-Case Cover (Protects against pocket touches)
+    if (!hunterLidOpen) {
+        gfx->drawCircle(cx, cy - r - 18, 16, ULTRA_ORANGE);
+        gfx->fillRoundRect(cx - 10, cy - r - 8, 20, 12, 4, ULTRA_ORANGE);
+
+        // Brushed Double-Engraved Case Lid
+        gfx->fillCircle(cx, cy, r, 0x1082);
+        gfx->drawCircle(cx, cy, r, ULTRA_ORANGE);
+        gfx->drawCircle(cx, cy, r - 8, ULTRA_DIM);
+        gfx->drawCircle(cx, cy, r - 22, ULTRA_ORANGE);
+        gfx->drawCircle(cx, cy, 68, ULTRA_ORANGE);
+
+        // Radial Sunburst Guilloche Lines
+        for (int a = 0; a < 360; a += 15) {
+            float rad = a * 0.0174533f;
+            gfx->drawLine(cx + cosf(rad) * 72, cy + sinf(rad) * 72, cx + cosf(rad) * (r - 24), cy + sinf(rad) * (r - 24), ULTRA_DIM);
+        }
+
+        // Center Medallion with Glowing Mochi Eyes
+        gfx->fillCircle(cx, cy, 64, 0x0000);
+        gfx->drawCircle(cx, cy, 64, ULTRA_ORANGE);
+        gfx->fillRoundRect(cx - 26, cy - 12, 18, 24, 6, ULTRA_ORANGE);
+        gfx->fillRoundRect(cx + 8, cy - 12, 18, 24, 6, ULTRA_ORANGE);
+
+        // Etched Date & Battery Monogram
+        int bat = getAxpBatteryPercent();
+        int dispBat = (bat >= 0) ? bat : 100;
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setTextSize(2);
+        gfx->setCursor(cx - 36, cy - 118);
+        gfx->print(dateStr);
+        gfx->setTextColor(ULTRA_ORANGE);
+        gfx->setCursor(cx - 28, cy + 96);
+        gfx->printf("%d%%", dispBat);
+
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setTextSize(1);
+        gfx->setCursor(cx - 66, cy + r - 38);
+        gfx->print("TAP LATCH TO OPEN LID");
+        return;
+    }
+
     // Pocket-watch crown loop at top (12 o'clock)
     gfx->drawCircle(cx, cy - r - 18, 16, ULTRA_ORANGE);
     gfx->fillRoundRect(cx - 10, cy - r - 8, 20, 12, 4, ULTRA_ORANGE);
@@ -1265,7 +1308,7 @@ static void drawPasswordVaultScreen() {
     if (countMfaKeys() < 2) {
         if (mfaStartMs == 0) mfaStartMs = millis();
         if (millis() - mfaStartMs > 25000UL) {
-            resetMfaKeys();
+            resetMfaKeys(); hunterLidOpen = false;
             mfaStartMs = millis();
         }
         int verified = countMfaKeys();
@@ -1423,7 +1466,7 @@ class MochiAMOLED : public U8G2_NULL {
         if (lastInteractionMs == 0) lastInteractionMs = millis();
 
         if (!screenSleeping && !isAxpCharging() && (millis() - lastInteractionMs > 300000UL)) {
-            screenSleeping = true; resetMfaKeys();
+            screenSleeping = true; resetMfaKeys(); hunterLidOpen = false;
             amoled_bus->beginWrite();
             amoled_bus->writeCommand(0x51);
             amoled_bus->write(0);
@@ -1582,7 +1625,7 @@ class WaveshareAccelShim {
                 wasUpsideDownInPocket = false;
                 screenSleeping = false;
                 lastInteractionMs = now;
-                activeAppMode = APP_POCKET;
+                activeAppMode = APP_POCKET; hunterLidOpen = false;
                 amoled_bus->beginWrite();
                 amoled_bus->writeCommand(0x51);
                 amoled_bus->write(amoledBrightness);
@@ -1721,7 +1764,7 @@ static inline int wsReadTouchAnalog() {
 
         if (maxFingers >= 3) {
             // Palm-Cover Screen to Sleep & Mute Immediately
-            screenSleeping = true; resetMfaKeys();
+            screenSleeping = true; resetMfaKeys(); hunterLidOpen = false;
             ultraSirenActive = false;
             flashlightActive = false;
             amoled_bus->beginWrite();
@@ -1766,7 +1809,7 @@ static inline int wsReadTouchAnalog() {
             if (flashlightActive) {
                 sosBeaconActive = !sosBeaconActive;
             } else if (tapStreak >= 2) {
-                resetMfaKeys();
+                resetMfaKeys(); hunterLidOpen = false;
         activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
                 clockModeActive = false;
                 oracleModeActive = false;
@@ -1842,11 +1885,19 @@ static inline int wsReadTouchAnalog() {
                     }
                 }
             } else if (activeAppMode == APP_POCKET) {
-                pocketChimeEnabled = !pocketChimeEnabled;
-                playMochiChirp(pocketChimeEnabled ? 880 : 440, pocketChimeEnabled ? 1175 : 330, 40);
+                if (!hunterLidOpen) {
+                    hunterLidOpen = true;
+                    playSingleTone(1480, 22);
+                    delay(25);
+                    playSingleTone(980, 35);
+                    gfx->fillScreen(0x0000);
+                } else {
+                    pocketChimeEnabled = !pocketChimeEnabled;
+                    playMochiChirp(pocketChimeEnabled ? 880 : 440, pocketChimeEnabled ? 1175 : 330, 40);
+                }
             } else if (activeAppMode == APP_CLOCK || clockModeActive) {
                 if (lastY < 340) {
-                    activeAppMode = APP_POCKET;
+                    activeAppMode = APP_POCKET; hunterLidOpen = false;
                     clockModeActive = false;
                     gfx->fillScreen(0x0000);
                     playMochiChirp(880, 1175, 35);
@@ -1896,7 +1947,7 @@ static void pollPhysicalSideButtons() {
             lastBootState = curBoot;
             return;
         }
-        resetMfaKeys();
+        resetMfaKeys(); hunterLidOpen = false;
         activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
         clockModeActive = false;
         oracleModeActive = false;
