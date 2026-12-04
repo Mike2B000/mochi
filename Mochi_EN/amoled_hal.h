@@ -93,7 +93,8 @@ enum MochiAppMode {
     APP_FLAPPY = 11,
     APP_MEDID = 12,
     APP_QR = 13,
-    APP_PHONE = 14
+    APP_PHONE = 14,
+    APP_VAULT = 15
 };
 static float compassHeading = 0.0f;
 static float waypointHeading = -1.0f;
@@ -1019,10 +1020,22 @@ class MochiBleServerCallbacks : public NimBLEServerCallbacks {
     }
 };
 
+static NimBLECharacteristic *mochiInputKeyboard = nullptr;
+static String vaultNames[6] = {"PHONE PIN", "PC LOGIN", "EMAIL", "SOCIAL", "WORK", "BACKUP"};
+static String vaultPwds[6]  = {"", "", "", "", "", ""};
+
 static const uint8_t consumerHidReportMap[] = {
+    // Report ID 1: Consumer Control (Camera Shutter & Media Keys)
     0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x01,
     0x19, 0x00, 0x2A, 0x3C, 0x02, 0x15, 0x00, 0x26,
-    0x3C, 0x02, 0x95, 0x01, 0x75, 0x10, 0x81, 0x00, 0xC0
+    0x3C, 0x02, 0x95, 0x01, 0x75, 0x10, 0x81, 0x00, 0xC0,
+    // Report ID 2: Standard HID Keyboard (Auto-Type Account Passwords)
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x02,
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00,
+    0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x06,
+    0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07,
+    0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0
 };
 
 static void initUniversalBlePhoneRemote() {
@@ -1057,6 +1070,105 @@ static void sendPhoneMediaKey(uint16_t usageCode) {
     mochiInputConsumer->notify(true);
 }
 
+
+static void typeBleAsciiChar(char c) {
+    if (!blePhoneConnected || !mochiInputKeyboard) return;
+    uint8_t mod = 0, key = 0;
+    if (c >= 'a' && c <= 'z') { key = 0x04 + (c - 'a'); }
+    else if (c >= 'A' && c <= 'Z') { mod = 0x02; key = 0x04 + (c - 'A'); }
+    else if (c >= '1' && c <= '9') { key = 0x1E + (c - '1'); }
+    else if (c == '0') { key = 0x27; }
+    else if (c == '\n') { key = 0x28; }
+    else if (c == ' ') { key = 0x2C; }
+    else if (c == '-') { key = 0x2D; }
+    else if (c == '_') { mod = 0x02; key = 0x2D; }
+    else if (c == '=') { key = 0x2E; }
+    else if (c == '+') { mod = 0x02; key = 0x2E; }
+    else if (c == '.') { key = 0x37; }
+    else if (c == ',') { key = 0x36; }
+    else if (c == '/') { key = 0x38; }
+    else if (c == '?') { mod = 0x02; key = 0x38; }
+    else if (c == '!') { mod = 0x02; key = 0x1E; }
+    else if (c == '@') { mod = 0x02; key = 0x1F; }
+    else if (c == '#') { mod = 0x02; key = 0x20; }
+    else if (c == '$') { mod = 0x02; key = 0x21; }
+    else if (c == '%') { mod = 0x02; key = 0x22; }
+    else if (c == '^') { mod = 0x02; key = 0x23; }
+    else if (c == '&') { mod = 0x02; key = 0x24; }
+    else if (c == '*') { mod = 0x02; key = 0x25; }
+    if (key == 0) return;
+
+    uint8_t down[8] = {mod, 0, key, 0, 0, 0, 0, 0};
+    uint8_t up[8]   = {0, 0, 0, 0, 0, 0, 0, 0};
+    mochiInputKeyboard->setValue(down, 8);
+    mochiInputKeyboard->notify(true);
+    delay(18);
+    mochiInputKeyboard->setValue(up, 8);
+    mochiInputKeyboard->notify(true);
+    delay(18);
+}
+
+static void autoTypeVaultSlot(int slot) {
+    if (slot < 0 || slot >= 6) return;
+    if (vaultPwds[slot].length() == 0) {
+        playMochiChirp(340, 220, 60);
+        return;
+    }
+    for (size_t i = 0; i < vaultPwds[slot].length(); i++) {
+        typeBleAsciiChar(vaultPwds[slot][i]);
+    }
+    typeBleAsciiChar('\n'); // Press Enter automatically
+    playMochiChirp(1046, 1568, 45);
+}
+
+static void drawPasswordVaultScreen() {
+    gfx->fillScreen(0x0000);
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(2);
+    gfx->setCursor(86, 18);
+    gfx->print("BLE ACCOUNT VAULT");
+
+    if (watchPinCode.length() != 4) {
+        gfx->drawRoundRect(24, 120, 362, 220, 24, 0xF800);
+        gfx->setTextColor(0xF800);
+        gfx->setTextSize(2);
+        gfx->setCursor(54, 175);
+        gfx->print("SET 4-DIGIT PIN FIRST!");
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setCursor(44, 225);
+        gfx->print("192.168.4.1/pin?code=1234");
+        return;
+    }
+
+    for (int i = 0; i < 6; i++) {
+        int col = i % 2;
+        int row = i / 2;
+        int bx = 18 + col * 192;
+        int by = 56 + row * 144;
+        bool hasPw = (vaultPwds[i].length() > 0);
+        gfx->fillRoundRect(bx, by, 182, 130, 20, 0x1082);
+        gfx->drawRoundRect(bx, by, 182, 130, 20, hasPw ? ULTRA_ORANGE : 0x4120);
+
+        gfx->setTextColor(ULTRA_ORANGE);
+        gfx->setTextSize(1);
+        gfx->setCursor(bx + 14, by + 14);
+        gfx->printf("SLOT %d • %s", i + 1, hasPw ? "READY" : "EMPTY");
+
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setTextSize(2);
+        gfx->setCursor(bx + 14, by + 48);
+        gfx->print(vaultNames[i].substring(0, 12));
+
+        gfx->setTextColor(hasPw ? 0x07E0 : 0x7BEF);
+        gfx->setTextSize(1);
+        gfx->setCursor(bx + 14, by + 96);
+        gfx->print(hasPw ? "TAP TO AUTO-TYPE" : "SET VIA /vault");
+    }
+}
+
 static void drawUniversalPhoneRemote() {
     gfx->fillScreen(0x0000);
     const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
@@ -1065,7 +1177,7 @@ static void drawUniversalPhoneRemote() {
     gfx->setTextColor(ULTRA_ORANGE);
     gfx->setTextSize(2);
     gfx->setCursor(78, 18);
-    gfx->print("PHONE BLE REMOTE");
+    gfx->print("BLE REMOTE [VAULT >]");
 
     gfx->fillRoundRect(45, 48, 320, 30, 15, 0x1082);
     gfx->drawRoundRect(45, 48, 320, 30, 15, blePhoneConnected ? 0x07E0 : ULTRA_ORANGE);
