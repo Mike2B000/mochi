@@ -57,7 +57,7 @@ static bool wristWasDown = true;
 
 // 410x502 CO5300 QSPI AMOLED (22px standard CO5300 X-offset)
 static Arduino_DataBus *amoled_bus = new Arduino_ESP32QSPI(LCD_CS, LCD_SCK, LCD_D0, LCD_D1, LCD_D2, LCD_D3);
-static Arduino_GFX *gfx = new Arduino_CO5300(amoled_bus, LCD_RST, 0, false, 410, 502, 22, 0, 0, 0);
+static Arduino_GFX *gfx = new Arduino_CO5300(amoled_bus, LCD_RST, 0, 410, 502, 22, 0, 0, 0);
 
 static SensorQMI8658 qmi;
 static IMUdata accData;
