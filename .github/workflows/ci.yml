@@ -17,7 +17,7 @@ jobs:
           arduino-cli config add board_manager.additional_urls "$ESP_URL"
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
-          arduino-cli lib install "GFX Library for Arduino" "SensorLib" "ArduinoJson" "U8g2"
+          arduino-cli lib install "GFX Library for Arduino" "SensorLib" "ArduinoJson" "U8g2" "NimBLE-Arduino"
       - name: Compile Firmware
         run: |
           arduino-cli compile \
