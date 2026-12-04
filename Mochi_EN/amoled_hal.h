@@ -391,7 +391,6 @@ static void playSingleTone(int freq, int msDur = 60) {
             rem -= chunk;
         }
     }
-}
 
 static void loadMochiStats() {
     mochiPrefs.begin("mochi_stats", true);
@@ -1004,6 +1003,104 @@ static void drawFlashlightScreen() {
         gfx->fillScreen(flashOn ? 0xFFFF : 0xF800);
     } else {
         gfx->fillScreen(0xFFFF);
+    }
+}
+
+
+static NimBLEHIDDevice *mochiHid = nullptr;
+static NimBLECharacteristic *mochiInputConsumer = nullptr;
+static bool blePhoneConnected = false;
+
+class MochiBleServerCallbacks : public NimBLEServerCallbacks {
+    void onConnect(NimBLEServer *pServer, NimBLEConnInfo &connInfo) override { blePhoneConnected = true; }
+    void onDisconnect(NimBLEServer *pServer, NimBLEConnInfo &connInfo, int reason) override {
+        blePhoneConnected = false;
+        NimBLEDevice::startAdvertising();
+    }
+};
+
+static const uint8_t consumerHidReportMap[] = {
+    0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x01,
+    0x19, 0x00, 0x2A, 0x3C, 0x02, 0x15, 0x00, 0x26,
+    0x3C, 0x02, 0x95, 0x01, 0x75, 0x10, 0x81, 0x00, 0xC0
+};
+
+static void initUniversalBlePhoneRemote() {
+    NimBLEDevice::init("Mochi Watch Ultra");
+    NimBLEServer *pServer = NimBLEDevice::createServer();
+    pServer->setCallbacks(new MochiBleServerCallbacks());
+
+    mochiHid = new NimBLEHIDDevice(pServer);
+    mochiInputConsumer = mochiHid->getInputReport(1);
+    mochiHid->setManufacturer("Mochi Ultra");
+    mochiHid->setPnp(0x02, 0xe502, 0xa111, 0x0210);
+    mochiHid->setHidInfo(0x00, 0x01);
+    NimBLEDevice::setSecurityAuth(true, false, true);
+
+    mochiHid->setReportMap((uint8_t *)consumerHidReportMap, sizeof(consumerHidReportMap));
+    mochiHid->startServices();
+
+    NimBLEAdvertising *pAdvertising = pServer->getAdvertising();
+    pAdvertising->setAppearance(HID_GENERIC);
+    pAdvertising->addServiceUUID(mochiHid->getHidService()->getUUID());
+    pAdvertising->start();
+}
+
+static void sendPhoneMediaKey(uint16_t usageCode) {
+    if (!blePhoneConnected || !mochiInputConsumer) return;
+    uint8_t press[2]   = {(uint8_t)(usageCode & 0xFF), (uint8_t)(usageCode >> 8)};
+    uint8_t release[2] = {0x00, 0x00};
+    mochiInputConsumer->setValue(press, 2);
+    mochiInputConsumer->notify(true);
+    delay(35);
+    mochiInputConsumer->setValue(release, 2);
+    mochiInputConsumer->notify(true);
+}
+
+static void drawUniversalPhoneRemote() {
+    gfx->fillScreen(0x0000);
+    const uint16_t ULTRA_ORANGE = ultraNightMode ? 0xF800 : 0xFA60;
+    const uint16_t ULTRA_TEXT   = ultraNightMode ? 0xF800 : 0xFFFF;
+
+    gfx->setTextColor(ULTRA_ORANGE);
+    gfx->setTextSize(2);
+    gfx->setCursor(78, 18);
+    gfx->print("PHONE BLE REMOTE");
+
+    gfx->fillRoundRect(45, 48, 320, 30, 15, 0x1082);
+    gfx->drawRoundRect(45, 48, 320, 30, 15, blePhoneConnected ? 0x07E0 : ULTRA_ORANGE);
+    gfx->setTextColor(blePhoneConnected ? 0x07E0 : ULTRA_ORANGE);
+    gfx->setTextSize(2);
+    gfx->setCursor(66, 56);
+    gfx->print(blePhoneConnected ? "● PAIRED: IPHONE/ANDROID" : "PAIR: Mochi Watch Ultra");
+
+    gfx->fillRoundRect(24, 94, 362, 118, 24, ULTRA_ORANGE);
+    gfx->setTextColor(0x0000);
+    gfx->setTextSize(3);
+    gfx->setCursor(74, 140);
+    gfx->print("CAMERA SHUTTER");
+
+    const char *mLabels[3] = {"<< PREV", "PLAY/II", "NEXT >>"};
+    for (int i = 0; i < 3; i++) {
+        int bx = 24 + i * 123;
+        gfx->fillRoundRect(bx, 228, 115, 110, 20, 0x1082);
+        gfx->drawRoundRect(bx, 228, 115, 110, 20, ULTRA_ORANGE);
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setTextSize(2);
+        gfx->setCursor(bx + 14, 275);
+        gfx->print(mLabels[i]);
+    }
+
+    const char *vLabels[3] = {"VOL -", "FIND PHONE", "VOL +"};
+    for (int i = 0; i < 3; i++) {
+        int bx = 24 + i * 123;
+        bool isFind = (i == 1);
+        gfx->fillRoundRect(bx, 354, 115, 118, 20, isFind ? 0x3800 : 0x1082);
+        gfx->drawRoundRect(bx, 354, 115, 118, 20, isFind ? 0xF800 : ULTRA_ORANGE);
+        gfx->setTextColor(isFind ? 0xFFFF : ULTRA_TEXT);
+        gfx->setTextSize(2);
+        gfx->setCursor(bx + (isFind ? 6 : 26), 405);
+        gfx->print(vLabels[i]);
     }
 }
 
