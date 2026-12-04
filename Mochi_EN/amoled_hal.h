@@ -1041,7 +1041,7 @@ static void initUniversalBlePhoneRemote() {
     mochiHid->startServices();
 
     NimBLEAdvertising *pAdvertising = pServer->getAdvertising();
-    pAdvertising->setAppearance(HID_GENERIC);
+    pAdvertising->setAppearance(0x03C0);
     pAdvertising->addServiceUUID(mochiHid->getHidService()->getUUID());
     pAdvertising->start();
 }
