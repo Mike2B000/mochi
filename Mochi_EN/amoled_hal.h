@@ -1021,6 +1021,23 @@ class MochiBleServerCallbacks : public NimBLEServerCallbacks {
 };
 
 static NimBLECharacteristic *mochiInputKeyboard = nullptr;
+
+// --- 2-of-3 Multi-Factor Vault Authentication (PIN + Wrist-Twist + BOOT Button) ---
+static bool mfaKeyPinOk = false;
+static bool mfaKeyGestureOk = false;
+static bool mfaKeyButtonOk = false;
+static unsigned long mfaStartMs = 0;
+
+static int countMfaKeys() {
+    return (mfaKeyPinOk ? 1 : 0) + (mfaKeyGestureOk ? 1 : 0) + (mfaKeyButtonOk ? 1 : 0);
+}
+static void resetMfaKeys() {
+    mfaKeyPinOk = false;
+    mfaKeyGestureOk = false;
+    mfaKeyButtonOk = false;
+    mfaStartMs = 0;
+}
+
 static String vaultNames[6] = {"PHONE PIN", "PC LOGIN", "EMAIL", "SOCIAL", "WORK", "BACKUP"};
 static String vaultPwds[6]  = {"", "", "", "", "", ""};
 
@@ -1143,6 +1160,54 @@ static void drawPasswordVaultScreen() {
         return;
     }
 
+
+    // Require 2-of-3 Hardware Keys (Key 1: PIN, Key 2: Wrist-Twist, Key 3: BOOT Button)
+    if (countMfaKeys() < 2) {
+        if (mfaStartMs == 0) mfaStartMs = millis();
+        if (millis() - mfaStartMs > 25000UL) {
+            resetMfaKeys();
+            mfaStartMs = millis();
+        }
+        int verified = countMfaKeys();
+        gfx->drawRoundRect(20, 48, 370, 56, 16, ULTRA_ORANGE);
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setTextSize(2);
+        gfx->setCursor(56, 68);
+        gfx->printf("2-OF-3 MFA: %d / 2 KEYS", verified);
+
+        // Key 1: 4-Digit PIN (Auto-verified if PIN was unlocked, or tap below to enter)
+        gfx->fillRoundRect(20, 120, 370, 96, 18, 0x1082);
+        gfx->drawRoundRect(20, 120, 370, 96, 18, mfaKeyPinOk ? 0x07E0 : ULTRA_ORANGE);
+        gfx->setTextColor(mfaKeyPinOk ? 0x07E0 : ULTRA_ORANGE);
+        gfx->setTextSize(2);
+        gfx->setCursor(38, 136);
+        gfx->print(mfaKeyPinOk ? "[OK] KEY 1: 4-DIGIT PIN" : "[1] KEY 1: 4-DIGIT PIN");
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setCursor(38, 170);
+        gfx->print(mfaKeyPinOk ? "VERIFIED" : "TAP HERE TO ENTER PIN");
+
+        // Key 2: QMI8658 Wrist-Twist Gesture
+        gfx->fillRoundRect(20, 232, 370, 96, 18, 0x1082);
+        gfx->drawRoundRect(20, 232, 370, 96, 18, mfaKeyGestureOk ? 0x07E0 : ULTRA_ORANGE);
+        gfx->setTextColor(mfaKeyGestureOk ? 0x07E0 : ULTRA_ORANGE);
+        gfx->setCursor(38, 248);
+        gfx->print(mfaKeyGestureOk ? "[OK] KEY 2: WRIST TWIST" : "[2] KEY 2: WRIST TWIST");
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setCursor(38, 282);
+        gfx->print(mfaKeyGestureOk ? "MOTION VERIFIED" : "FLICK / SHAKE WRIST NOW");
+
+        // Key 3: Physical BOOT Side Button
+        gfx->fillRoundRect(20, 344, 370, 96, 18, 0x1082);
+        gfx->drawRoundRect(20, 344, 370, 96, 18, mfaKeyButtonOk ? 0x07E0 : ULTRA_ORANGE);
+        gfx->setTextColor(mfaKeyButtonOk ? 0x07E0 : ULTRA_ORANGE);
+        gfx->setCursor(38, 360);
+        gfx->print(mfaKeyButtonOk ? "[OK] KEY 3: BOOT BUTTON" : "[3] KEY 3: BOOT BUTTON");
+        gfx->setTextColor(ULTRA_TEXT);
+        gfx->setCursor(38, 394);
+        gfx->print(mfaKeyButtonOk ? "HARDWARE KEY VERIFIED" : "PRESS SIDE BOOT BUTTON");
+        return;
+    }
+
     for (int i = 0; i < 6; i++) {
         int col = i % 2;
         int row = i / 2;
@@ -1258,7 +1323,7 @@ class MochiAMOLED : public U8G2_NULL {
         if (lastInteractionMs == 0) lastInteractionMs = millis();
 
         if (!screenSleeping && !isAxpCharging() && (millis() - lastInteractionMs > 300000UL)) {
-            screenSleeping = true;
+            screenSleeping = true; resetMfaKeys();
             amoled_bus->beginWrite();
             amoled_bus->writeCommand(0x51);
             amoled_bus->write(0);
@@ -1446,7 +1511,12 @@ class WaveshareAccelShim {
                 static unsigned long lastShakeReact = 0;
                 if (now - lastShakeReact > 1100) {
                     lastShakeReact = now;
-                    if (activeAppMode == APP_ORACLE || oracleModeActive) {
+                    if (activeAppMode == APP_VAULT && countMfaKeys() < 2) {
+                        if (!mfaKeyGestureOk) {
+                            mfaKeyGestureOk = true;
+                            playMochiChirp(980, 1480, 45);
+                        }
+                    } else if (activeAppMode == APP_ORACLE || oracleModeActive) {
                         triggerOracleShake();
                     } else if (wristTwistAction == 1) {
                         voiceVoxEnabled = !voiceVoxEnabled;
@@ -1529,7 +1599,7 @@ static inline int wsReadTouchAnalog() {
 
         if (maxFingers >= 3) {
             // Palm-Cover Screen to Sleep & Mute Immediately
-            screenSleeping = true;
+            screenSleeping = true; resetMfaKeys();
             ultraSirenActive = false;
             flashlightActive = false;
             amoled_bus->beginWrite();
@@ -1574,7 +1644,16 @@ static inline int wsReadTouchAnalog() {
             if (flashlightActive) {
                 sosBeaconActive = !sosBeaconActive;
             } else if (tapStreak >= 2) {
-                activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
+                if (activeAppMode == APP_VAULT && countMfaKeys() < 2) {
+            if (!mfaKeyButtonOk) {
+                mfaKeyButtonOk = true;
+                playMochiChirp(1046, 1568, 45);
+            }
+            lastBootState = curBoot;
+            return;
+        }
+        resetMfaKeys();
+        activeAppMode = (activeAppMode == APP_MENU) ? APP_AVATAR : APP_MENU;
                 clockModeActive = false;
                 oracleModeActive = false;
                 pongModeActive = false;
@@ -1598,6 +1677,7 @@ static inline int wsReadTouchAnalog() {
                         if (enteredPin.length() == 4) {
                             if (enteredPin == watchPinCode) {
                                 watchLocked = false;
+                                mfaKeyPinOk = true;
                                 enteredPin = "";
                                 playMochiChirp(980, 1480, 45);
                                 gfx->fillScreen(0x0000);
