@@ -1,10 +1,6 @@
 #pragma once
-#include <BLEDevice.h>
-#include <BLEUtils.h>
-#include <BLEServer.h>
-#include <BLE2902.h>
-#include <BLEHIDDevice.h>
-#include <HIDTypes.h>
+#include <NimNimBLEDevice.h>
+#include <NimNimBLEHIDDevice.h>
 #include <WiFi.h>
 #include <LittleFS.h>
 #include <sys/time.h>
