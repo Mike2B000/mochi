@@ -62,8 +62,8 @@ public:
         U8G2_NULL::begin();
         wsInit206Power();
         ws_gfx->begin();
-        ws_gfx->setRotation(1); // 448 x 368 landscape
-        ws_gfx->fillScreen(ws_bgColor);
+        ws_gfx->setRotation(0);
+        ws_gfx->fillScreen(0x0000);
         return true;
     }
 
