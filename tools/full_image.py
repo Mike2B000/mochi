@@ -14,9 +14,9 @@ from pathlib import Path
 def storage_partition(csv_path):
     for line in Path(csv_path).read_text().splitlines():
         cols = [c.strip() for c in line.split("#", 1)[0].split(",")]
-        if len(cols) >= 5 and cols[0] in ("storage", "spiffs"):
+        if len(cols) >= 5 and cols[0] in ("spiffs", "spiffs"):
             return int(cols[3], 0), int(cols[4], 0)
-    raise SystemExit(f"no 'storage' partition in {csv_path}")
+    raise SystemExit(f"no 'spiffs' partition in {csv_path}")
 
 
 def main(csv_path, merged_path, storage_path, out_path):
