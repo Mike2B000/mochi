@@ -71,9 +71,10 @@ public:
         setPowerSave(0);
         wsInit206Power();
         ws_gfx->begin();
+        ((Arduino_CO5300 *)ws_gfx)->displayOn();
+        ((Arduino_CO5300 *)ws_gfx)->setBrightness(255);
         ws_gfx->setRotation(0); // 410 x 502 portrait
         ws_gfx->fillScreen(0x0000);
-        // Draw crisp 2px cyan frame around the 384x192 Mochi viewport so screen power is always visible
         ws_gfx->drawRect(10, 152, 388, 196, ws_mochiColor);
         ws_gfx->flush();
         clearBuffer();
