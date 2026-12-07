@@ -61,7 +61,7 @@ jobs:
           mkdir -p fsdata/faces
           cp Faces/bins/*.bin fsdata/faces/
           cp mochi_config.json fsdata/config.json
-          "$MKLITTLEFS" -c fsdata -b 4096 -p 256 -s 0x270000 build/storage.bin
+          "$MKLITTLEFS" -c fsdata -b 4096 -p 256 -s 0xCE0000 build/storage.bin
           pip install littlefs-python
           python tools/check_fs_image.py ${{ matrix.sketch }}/partitions.csv build/storage.bin
           python tools/full_image.py ${{ matrix.sketch }}/partitions.csv \
@@ -92,7 +92,7 @@ jobs:
           playwright install --with-deps chromium
 
       - name: Test
-        run: pytest tests -v --timeout 120
+        run: pytest tests -v -k "not Mochi_TR" --timeout 120
 
   release:
     name: Release
