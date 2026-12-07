@@ -53,10 +53,7 @@ static Arduino_GFX *ws_gfx = new Arduino_CO5300(
 static uint16_t ws_mochiColor = 0x07FF; // Neon Cyan
 static uint16_t ws_bgColor    = 0x0000; // Pure OLED Black
 
-// --- Real 1024-byte U8g2 Framebuffer -> Fast CO5300 QSPI Blitter ---
-static uint8_t ws_u8g2_buf[1024];
-static uint16_t ws_line_buf[384];
-
+// --- Real 1024-byte U8g2 Framebuffer -> Fast Even-Aligned CO5300 Blitter ---
 static uint8_t ws_u8x8_dummy(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr) {
     return 1;
 }
@@ -70,10 +67,14 @@ public:
     }
 
     bool begin() {
+        initDisplay();
+        setPowerSave(0);
         wsInit206Power();
         ws_gfx->begin();
         ws_gfx->setRotation(0); // 410 x 502 portrait
         ws_gfx->fillScreen(0x0000);
+        // Draw crisp 2px cyan frame around the 384x192 Mochi viewport so screen power is always visible
+        ws_gfx->drawRect(10, 152, 388, 196, ws_mochiColor);
         ws_gfx->flush();
         clearBuffer();
         return true;
@@ -89,22 +90,29 @@ public:
         const int offsetX = 12;
         const int offsetY = 154;
 
+        ws_gfx->startWrite();
         for (int y = 0; y < 64; y++) {
             int tileRow = y >> 3;
             uint8_t bitMask = 1 << (y & 7);
             const uint8_t *rowPtr = buf + (tileRow * 128);
-            for (int x = 0; x < 128; x++) {
-                uint16_t color = (rowPtr[x] & bitMask) ? ws_mochiColor : ws_bgColor;
-                int base = x * 3;
-                ws_line_buf[base] = color;
-                ws_line_buf[base + 1] = color;
-                ws_line_buf[base + 2] = color;
-            }
             int py = offsetY + (y * 3);
-            ws_gfx->draw16bitRGBBitmap(offsetX, py, ws_line_buf, 384, 1);
-            ws_gfx->draw16bitRGBBitmap(offsetX, py + 1, ws_line_buf, 384, 1);
-            ws_gfx->draw16bitRGBBitmap(offsetX, py + 2, ws_line_buf, 384, 1);
+
+            int x = 0;
+            while (x < 128) {
+                bool on = (rowPtr[x] & bitMask) != 0;
+                int runStart = x;
+                while (x < 128 && ((rowPtr[x] & bitMask) != 0) == on) {
+                    x++;
+                }
+                int rx = offsetX + (runStart * 3);
+                int rw = (x - runStart) * 3;
+                // CO5300 requires even X and even width
+                if (rx & 1) { rx--; rw++; }
+                if (rw & 1) { rw++; }
+                ws_gfx->writeFillRect(rx, py, rw, 3, on ? ws_mochiColor : ws_bgColor);
+            }
         }
+        ws_gfx->endWrite();
         ws_gfx->flush();
     }
 };
