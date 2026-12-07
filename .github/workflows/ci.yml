@@ -42,8 +42,8 @@ jobs:
       - name: Compile
         run: |
           arduino-cli compile \
-            --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,CoreDebugLevel=none \
-            --build-property upload.maximum_size=1572864 \
+            --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,DebugLevel=none,PartitionScheme=custom \
+            
             --warnings default \
             --export-binaries --output-dir build \
             ${{ matrix.sketch }}
