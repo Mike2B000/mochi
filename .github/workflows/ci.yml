@@ -29,7 +29,7 @@ jobs:
         run: |
           arduino-cli core update-index --additional-urls "$ESP32_INDEX"
           arduino-cli core install esp32:esp32 --additional-urls "$ESP32_INDEX"
-          arduino-cli lib install U8g2 ArduinoJson "GFX Library for Arduino" "SensorLib"
+          arduino-cli lib install U8g2 ArduinoJson "GFX Library for Arduino" "SensorLib" "XPowersLib"
       # upload.maximum_size = app partition in partitions.csv (0x180000), so a too-big build fails here.
       - name: Compile
         run: |

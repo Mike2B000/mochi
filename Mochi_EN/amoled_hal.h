@@ -5,26 +5,48 @@
 #include <Arduino_GFX_Library.h>
 #include <SensorQMI8658.hpp>
 
-// --- Waveshare ESP32-S3-Touch-AMOLED-1.8 Pinout ---
-#define WS_LCD_CS    12
-#define WS_LCD_SCK   11
-#define WS_LCD_D0    4
-#define WS_LCD_D1    5
-#define WS_LCD_D2    6
-#define WS_LCD_D3    7
-#define WS_LCD_RST   -1
+#include <XPowersLib.h>
 
-#define WS_I2C_SDA   15
-#define WS_I2C_SCL   14
-#define WS_TP_INT    21
+// --- Waveshare ESP32-S3-Touch-AMOLED-2.06 Pinout ---
+#define WS_LCD_CS     12
+#define WS_LCD_SCK    11
+#define WS_LCD_D0     4
+#define WS_LCD_D1     5
+#define WS_LCD_D2     6
+#define WS_LCD_D3     7
+#define WS_LCD_RST    8
+
+#define WS_I2C_SDA    15
+#define WS_I2C_SCL    14
+#define WS_TP_INT     38
+#define WS_TP_RST     9
 #define WS_FT3168_ADDR 0x38
 
-// --- SH8601 QSPI Display (368x448 native -> rotated to 448x368) ---
+static XPowersPMU ws_pmu;
+
+static void wsInit206Power() {
+    Wire.begin(WS_I2C_SDA, WS_I2C_SCL);
+    if (ws_pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, WS_I2C_SDA, WS_I2C_SCL)) {
+        ws_pmu.setALDO1Voltage(1800); ws_pmu.enableALDO1();
+        ws_pmu.setALDO2Voltage(2800); ws_pmu.enableALDO2();
+        ws_pmu.setALDO3Voltage(3300); ws_pmu.enableALDO3();
+        ws_pmu.setALDO4Voltage(3300); ws_pmu.enableALDO4();
+        ws_pmu.setBLDO1Voltage(1800); ws_pmu.enableBLDO1();
+        ws_pmu.setBLDO2Voltage(3300); ws_pmu.enableBLDO2();
+        delay(30);
+    }
+    pinMode(WS_TP_RST, OUTPUT);
+    digitalWrite(WS_TP_RST, LOW); delay(10);
+    digitalWrite(WS_TP_RST, HIGH); delay(50);
+}
+
+// --- CO5300 QSPI Display (410x502 native with 22px column offset) ---
 static Arduino_DataBus *ws_bus = new Arduino_ESP32QSPI(
     WS_LCD_CS, WS_LCD_SCK, WS_LCD_D0, WS_LCD_D1, WS_LCD_D2, WS_LCD_D3
 );
-static Arduino_GFX *ws_gfx = new Arduino_SH8601(
-    ws_bus, WS_LCD_RST, 0 /* rotation */, false /* IPS */, 368, 448
+static Arduino_GFX *ws_gfx = new Arduino_CO5300(
+    ws_bus, WS_LCD_RST, 0 /* rotation */, 410, 502,
+    22 /* col_offset1 */, 0 /* row_offset1 */, 22 /* col_offset2 */, 0 /* row_offset2 */
 );
 
 // --- Colors (RGB565) ---
@@ -38,6 +60,7 @@ public:
 
     bool begin() {
         U8G2_NULL::begin();
+        wsInit206Power();
         ws_gfx->begin();
         ws_gfx->setRotation(1); // 448 x 368 landscape
         ws_gfx->fillScreen(ws_bgColor);
@@ -53,8 +76,8 @@ public:
         if (!buf) return;
 
         const int scale = 3; // 128*3 = 384w, 64*3 = 192h
-        const int offsetX = (448 - (128 * scale)) / 2; // 32px
-        const int offsetY = (368 - (64 * scale)) / 2;  // 88px
+        const int offsetX = (502 - (128 * scale)) / 2; // 32px
+        const int offsetY = (410 - (64 * scale)) / 2;  // 88px
 
         ws_gfx->startWrite();
         for (int y = 0; y < 64; y++) {
