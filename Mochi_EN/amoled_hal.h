@@ -67,6 +67,9 @@ public:
     }
 
     bool begin() {
+        static bool ws_started = false;
+        if (ws_started) return true;
+        ws_started = true;
         initDisplay();
         setPowerSave(0);
         wsInit206Power();
@@ -79,6 +82,10 @@ public:
         ws_gfx->flush();
         clearBuffer();
         return true;
+    }
+
+    void setContrast(uint8_t value) {
+        ((Arduino_CO5300 *)ws_gfx)->setBrightness(value);
     }
 
     void setBusClock(uint32_t clock_speed) {}
