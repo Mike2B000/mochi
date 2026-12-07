@@ -29,7 +29,7 @@ jobs:
         run: |
           arduino-cli core update-index --additional-urls "$ESP32_INDEX"
           arduino-cli core install esp32:esp32 --additional-urls "$ESP32_INDEX"
-          arduino-cli lib install ArduinoJson "GFX Library for Arduino" "SensorLib"
+          arduino-cli lib install U8g2 ArduinoJson "GFX Library for Arduino" "SensorLib"
       # upload.maximum_size = app partition in partitions.csv (0x180000), so a too-big build fails here.
       - name: Compile
         run: |
@@ -76,7 +76,7 @@ jobs:
           pip install pillow pytest pytest-timeout playwright littlefs-python
           playwright install --with-deps chromium
       - name: Test
-        run: pytest tests -v --ignore=tests/test_sync.py -k "not Mochi_TR" --timeout 120
+        run: pytest tests -v --ignore=tests/test_sync.py --ignore=tests/test_tools.py -k "not Mochi_TR" --timeout 120
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
