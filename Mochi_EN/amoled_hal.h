@@ -22,7 +22,7 @@
 #define WS_TP_RST     9
 #define WS_FT3168_ADDR 0x38
 
-static XPowersPMU ws_pmu;
+static XPowersAXP2101 ws_pmu;
 
 static void wsInit206Power() {
     Wire.begin(WS_I2C_SDA, WS_I2C_SCL);
