@@ -53,13 +53,16 @@ static Arduino_GFX *ws_gfx = new Arduino_CO5300(
 static uint16_t ws_mochiColor = 0x07FF; // Neon Cyan
 static uint16_t ws_bgColor    = 0x0000; // Pure OLED Black
 
-// --- U8G2_NULL + Real 1024-byte Buffer -> Fast Even-Aligned CO5300 Blitter ---
+// --- U8G2_NULL(U8G2_R0) + Real 1024-byte Buffer -> Fast Even-Aligned CO5300 Blitter ---
 static uint8_t ws_u8g2_buf[1024];
 
 class MochiAMOLED : public U8G2_NULL {
 public:
-    MochiAMOLED() : U8G2_NULL() {
-        u8g2_SetBufferPtr(&u8g2, ws_u8g2_buf);
+    MochiAMOLED() : U8G2_NULL(U8G2_R0) {
+        u8g2.tile_buf_ptr = ws_u8g2_buf;
+        u8g2.tile_buf_height = 8;
+        u8g2.pixel_buf_width = 128;
+        u8g2.pixel_buf_height = 64;
     }
 
     bool begin() {
@@ -67,7 +70,10 @@ public:
         if (ws_started) return true;
         ws_started = true;
         U8G2_NULL::begin();
-        u8g2_SetBufferPtr(&u8g2, ws_u8g2_buf);
+        u8g2.tile_buf_ptr = ws_u8g2_buf;
+        u8g2.tile_buf_height = 8;
+        u8g2.pixel_buf_width = 128;
+        u8g2.pixel_buf_height = 64;
         wsInit206Power();
         ws_gfx->begin();
         ((Arduino_CO5300 *)ws_gfx)->displayOn();
