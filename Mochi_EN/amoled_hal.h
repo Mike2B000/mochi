@@ -53,25 +53,21 @@ static Arduino_GFX *ws_gfx = new Arduino_CO5300(
 static uint16_t ws_mochiColor = 0x07FF; // Neon Cyan
 static uint16_t ws_bgColor    = 0x0000; // Pure OLED Black
 
-// --- Real 1024-byte U8g2 Framebuffer -> Fast Even-Aligned CO5300 Blitter ---
-static uint8_t ws_u8x8_dummy(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr) {
-    return 1;
-}
+// --- U8G2_NULL + Real 1024-byte Buffer -> Fast Even-Aligned CO5300 Blitter ---
+static uint8_t ws_u8g2_buf[1024];
 
-class MochiAMOLED : public U8G2 {
+class MochiAMOLED : public U8G2_NULL {
 public:
-    MochiAMOLED() : U8G2() {
-        u8g2_Setup_ssd1306_i2c_128x64_noname_f(
-            &u8g2, U8G2_R0, ws_u8x8_dummy, ws_u8x8_dummy
-        );
+    MochiAMOLED() : U8G2_NULL() {
+        u8g2_SetBufferPtr(&u8g2, ws_u8g2_buf);
     }
 
     bool begin() {
         static bool ws_started = false;
         if (ws_started) return true;
         ws_started = true;
-        initDisplay();
-        setPowerSave(0);
+        U8G2_NULL::begin();
+        u8g2_SetBufferPtr(&u8g2, ws_u8g2_buf);
         wsInit206Power();
         ws_gfx->begin();
         ((Arduino_CO5300 *)ws_gfx)->displayOn();
@@ -80,21 +76,19 @@ public:
         ws_gfx->fillScreen(0x0000);
         ws_gfx->drawRect(10, 152, 388, 196, ws_mochiColor);
         ws_gfx->flush();
-        clearBuffer();
+        memset(ws_u8g2_buf, 0, sizeof(ws_u8g2_buf));
         return true;
+    }
+
+    void clearBuffer() {
+        memset(ws_u8g2_buf, 0, sizeof(ws_u8g2_buf));
     }
 
     void setContrast(uint8_t value) {
         ((Arduino_CO5300 *)ws_gfx)->setBrightness(value);
     }
 
-    void setBusClock(uint32_t clock_speed) {}
-
     void sendBuffer() {
-        const uint8_t *buf = getBufferPtr();
-        if (!buf) return;
-
-        // 128*3 = 384w, 64*3 = 192h centered on 410x502 (even coords for CO5300)
         const int offsetX = 12;
         const int offsetY = 154;
 
@@ -102,7 +96,7 @@ public:
         for (int y = 0; y < 64; y++) {
             int tileRow = y >> 3;
             uint8_t bitMask = 1 << (y & 7);
-            const uint8_t *rowPtr = buf + (tileRow * 128);
+            const uint8_t *rowPtr = ws_u8g2_buf + (tileRow * 128);
             int py = offsetY + (y * 3);
 
             int x = 0;
@@ -114,7 +108,6 @@ public:
                 }
                 int rx = offsetX + (runStart * 3);
                 int rw = (x - runStart) * 3;
-                // CO5300 requires even X and even width
                 if (rx & 1) { rx--; rw++; }
                 if (rw & 1) { rw++; }
                 ws_gfx->writeFillRect(rx, py, rw, 3, on ? ws_mochiColor : ws_bgColor);
