@@ -53,44 +53,59 @@ static Arduino_GFX *ws_gfx = new Arduino_CO5300(
 static uint16_t ws_mochiColor = 0x07FF; // Neon Cyan
 static uint16_t ws_bgColor    = 0x0000; // Pure OLED Black
 
-// --- Virtual U8g2 Buffer -> Scaled AMOLED Blitter ---
-class MochiAMOLED : public U8G2_NULL {
+// --- Real 1024-byte U8g2 Framebuffer -> Fast CO5300 QSPI Blitter ---
+static uint8_t ws_u8g2_buf[1024];
+static uint16_t ws_line_buf[384];
+
+static uint8_t ws_u8x8_dummy(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr) {
+    return 1;
+}
+
+class MochiAMOLED : public U8G2 {
 public:
-    MochiAMOLED() : U8G2_NULL(U8G2_R0) {}
+    MochiAMOLED() : U8G2() {
+        u8g2_Setup_ssd1306_i2c_128x64_noname_f(
+            &u8g2, U8G2_R0, ws_u8x8_dummy, ws_u8x8_dummy
+        );
+    }
 
     bool begin() {
-        U8G2_NULL::begin();
         wsInit206Power();
         ws_gfx->begin();
-        ws_gfx->setRotation(0);
+        ws_gfx->setRotation(0); // 410 x 502 portrait
         ws_gfx->fillScreen(0x0000);
+        ws_gfx->flush();
+        clearBuffer();
         return true;
     }
 
-    void setBusClock(uint32_t clock_speed) {
-        // Handled by Arduino_ESP32QSPI
-    }
+    void setBusClock(uint32_t clock_speed) {}
 
     void sendBuffer() {
         const uint8_t *buf = getBufferPtr();
         if (!buf) return;
 
-        const int scale = 3; // 128*3 = 384w, 64*3 = 192h
-        const int offsetX = (502 - (128 * scale)) / 2; // 32px
-        const int offsetY = (410 - (64 * scale)) / 2;  // 88px
+        // 128*3 = 384w, 64*3 = 192h centered on 410x502 (even coords for CO5300)
+        const int offsetX = 12;
+        const int offsetY = 154;
 
-        ws_gfx->startWrite();
         for (int y = 0; y < 64; y++) {
             int tileRow = y >> 3;
-            int bitMask = 1 << (y & 7);
+            uint8_t bitMask = 1 << (y & 7);
+            const uint8_t *rowPtr = buf + (tileRow * 128);
             for (int x = 0; x < 128; x++) {
-                // U8g2_NULL uses standard U8g2 vertical-byte tile memory layout
-                uint8_t byteVal = buf[(tileRow * 128) + x];
-                uint16_t color = (byteVal & bitMask) ? ws_mochiColor : ws_bgColor;
-                ws_gfx->writeFillRect(offsetX + (x * scale), offsetY + (y * scale), scale, scale, color);
+                uint16_t color = (rowPtr[x] & bitMask) ? ws_mochiColor : ws_bgColor;
+                int base = x * 3;
+                ws_line_buf[base] = color;
+                ws_line_buf[base + 1] = color;
+                ws_line_buf[base + 2] = color;
             }
+            int py = offsetY + (y * 3);
+            ws_gfx->draw16bitRGBBitmap(offsetX, py, ws_line_buf, 384, 1);
+            ws_gfx->draw16bitRGBBitmap(offsetX, py + 1, ws_line_buf, 384, 1);
+            ws_gfx->draw16bitRGBBitmap(offsetX, py + 2, ws_line_buf, 384, 1);
         }
-        ws_gfx->endWrite();
+        ws_gfx->flush();
     }
 };
 
