@@ -5513,32 +5513,6 @@ bool initLittleFS() {
 // SETUP & LOOP
 // ============================================================
 
-// --- Lightweight Magic 8-Ball Mode ---
-bool magic8Active = false;
-int magic8Idx = 0;
-unsigned long magic8LastTap = 0;
-const char* const MAGIC8_ANSWERS[] = {
-  "IT IS CERTAIN", "WITHOUT A DOUBT", "YES DEFINITELY", "MOST LIKELY",
-  "OUTLOOK GOOD", "SIGNS POINT YES", "ASK AGAIN LATER", "CANNOT PREDICT",
-  "CONCENTRATE & ASK", "DONT COUNT ON IT", "MY REPLY IS NO", "VERY DOUBTFUL"
-};
-const int MAGIC8_COUNT = 12;
-
-void drawMagic8Screen() {
-  u8g2.clearBuffer();
-  u8g2.drawRBox(14, 4, 100, 56, 8);
-  u8g2.setDrawColor(0);
-  u8g2.drawDisc(64, 18, 9);
-  u8g2.setDrawColor(1);
-  u8g2.setFont(u8g2_font_6x10_tr);
-  u8g2.drawStr(61, 21, "8");
-  u8g2.setDrawColor(0);
-  const char* ans = MAGIC8_ANSWERS[magic8Idx % MAGIC8_COUNT];
-  int w = strlen(ans) * 6;
-  u8g2.drawStr(max(18, 64 - w / 2), 45, ans);
-  u8g2.setDrawColor(1);
-  u8g2.sendBuffer();
-}
 
 void setup() {
   Serial.begin(115200);
@@ -5692,6 +5666,33 @@ void setup() {
   }
   
   Serial.println("Hazir!");
+}
+
+// --- Lightweight Magic 8-Ball Mode ---
+bool magic8Active = false;
+int magic8Idx = 0;
+unsigned long magic8LastTap = 0;
+const char* const MAGIC8_ANSWERS[] = {
+  "IT IS CERTAIN", "WITHOUT A DOUBT", "YES DEFINITELY", "MOST LIKELY",
+  "OUTLOOK GOOD", "SIGNS POINT YES", "ASK AGAIN LATER", "CANNOT PREDICT",
+  "CONCENTRATE & ASK", "DONT COUNT ON IT", "MY REPLY IS NO", "VERY DOUBTFUL"
+};
+const int MAGIC8_COUNT = 12;
+
+void drawMagic8Screen() {
+  u8g2.clearBuffer();
+  u8g2.drawRBox(14, 4, 100, 56, 8);
+  u8g2.setDrawColor(0);
+  u8g2.drawDisc(64, 18, 9);
+  u8g2.setDrawColor(1);
+  u8g2.setFont(u8g2_font_6x10_tr);
+  u8g2.drawStr(61, 21, "8");
+  u8g2.setDrawColor(0);
+  const char* ans = MAGIC8_ANSWERS[magic8Idx % MAGIC8_COUNT];
+  int w = strlen(ans) * 6;
+  u8g2.drawStr(max(18, 64 - w / 2), 45, ans);
+  u8g2.setDrawColor(1);
+  u8g2.sendBuffer();
 }
 
 void loop() {
